@@ -1,9 +1,9 @@
 import { latestRecording } from './lib/store.js';
 import { clock, fileName } from './lib/names.js';
+import * as editor from './editor.js';
 
 const $ = (id) => document.getElementById(id);
 const events = new BroadcastChannel('yxo');
-const audio = $('audio');
 const ctx = $('scope').getContext('2d');
 
 const NEED_CLICK = 'Нажми иконку yxo на панели Chrome, чтобы разрешить запись этой вкладки.';
@@ -13,7 +13,7 @@ let state = { status: 'idle' };
 let tab = null;
 let peaks = [];
 let heardAt = 0;
-let last = null;
+let loaded = false;
 
 // --- Вкладка и запись ---
 
@@ -31,6 +31,8 @@ function render() {
   $('source').textContent = recording ? state.title : granted() ? tab.title : NEED_CLICK;
   $('record').textContent = recording ? 'Стоп' : state.status === 'stopping' ? 'Сохраняю' : 'Старт';
   $('record').classList.toggle('on', recording);
+  $('scope').hidden = !recording && loaded; // пока не пишем, место волны занимает редактор
+  $('editor').hidden = !loaded || state.status !== 'idle';
   $('record').disabled = state.status === 'starting' || state.status === 'stopping';
 }
 
@@ -60,7 +62,7 @@ function explain(error) {
 
 async function start() {
   note();
-  audio.pause();
+  editor.stop();
   const target = tab;
   setState({ status: 'starting' });
   try {
@@ -139,28 +141,27 @@ new ResizeObserver(drawScope).observe($('scope'));
 async function showLast() {
   const recording = await latestRecording();
   if (!recording) return;
-  if (last) URL.revokeObjectURL(last.url);
-  last = { ...recording, url: URL.createObjectURL(recording.blob) };
-  audio.src = last.url;
-  $('last').hidden = false;
-  $('last-title').textContent = last.title;
-  $('last-time').textContent = clock(last.seconds);
-  $('seek').value = 0;
+  try {
+    await editor.load(recording);
+    loaded = true;
+    $('clock').textContent = clock(recording.seconds);
+    render();
+  } catch (error) {
+    note(`Не удалось открыть запись: ${error.message}`);
+  }
 }
 
-$('play').addEventListener('click', () => (audio.paused ? audio.play() : audio.pause()));
-audio.addEventListener('play', () => { $('play').textContent = 'Пауза'; });
-audio.addEventListener('pause', () => { $('play').textContent = 'Слушать'; });
-audio.addEventListener('timeupdate', () => { $('seek').value = audio.currentTime / last.seconds; });
-$('seek').addEventListener('input', () => { audio.currentTime = $('seek').value * last.seconds; });
-
 $('save').addEventListener('click', async () => {
+  const { recording, blob } = editor.exportWav();
+  const url = URL.createObjectURL(blob);
   try {
-    const name = fileName(last.title, new Date(last.createdAt), 'wav');
-    await chrome.downloads.download({ url: last.url, filename: `yxo/${name}`, conflictAction: 'uniquify' });
+    const name = fileName(recording.title, new Date(recording.createdAt), 'wav');
+    await chrome.downloads.download({ url, filename: `yxo/${name}`, conflictAction: 'uniquify' });
     note('Файл сохраняется в папку yxo внутри Загрузок.');
   } catch (error) {
     note(`Не удалось сохранить файл: ${error.message}`);
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 });
 

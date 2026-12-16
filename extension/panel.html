@@ -22,16 +22,22 @@
   <button id="record" type="button">Старт</button>
   <p id="note" role="status"></p>
 
-  <section id="last" hidden>
+  <section id="editor" hidden>
     <p class="label">Последняя запись</p>
-    <p id="last-title"></p>
-    <div class="player">
+    <p id="wave-title"></p>
+    <canvas id="wave" title="Тяни, чтобы выделить. Колесо: масштаб, Shift и колесо: сдвиг, двойной клик: выделить всё"></canvas>
+    <div class="range">
+      <label>Начало, с <input id="from" type="number" min="0" step="0.001"></label>
+      <label>Конец, с <input id="to" type="number" min="0" step="0.001"></label>
+      <p><span class="label">Длина</span><br><output id="selected"></output></p>
+    </div>
+    <div class="tools">
       <button id="play" type="button">Слушать</button>
-      <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Позиция">
-      <span id="last-time"></span>
+      <button id="loop" type="button" aria-pressed="false">Луп</button>
+      <button id="trim" type="button">Срезать тишину</button>
+      <button id="normalize" type="button" aria-pressed="false">Нормализация</button>
     </div>
     <button id="save" type="button">Сохранить WAV</button>
   </section>
-  <audio id="audio"></audio>
 </body>
 </html>

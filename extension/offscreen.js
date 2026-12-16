@@ -1,5 +1,5 @@
 // Запись живёт здесь, а не в панели: панель можно закрыть, и ни запись, ни звук вкладки не прервутся.
-import { encodePcm24, wavHeader } from './lib/wav.js';
+import { encodeFloat32, wavHeader } from './lib/wav.js';
 import { addRecording } from './lib/store.js';
 
 const MAX_SECONDS = 30 * 60;
@@ -61,7 +61,7 @@ async function start({ streamId, title }) {
 }
 
 function onChunk(current, { left, right }) {
-  const pcm = encodePcm24(left, right);
+  const pcm = encodeFloat32(left, right); // с запасом: громкие сайты дают пики выше 1
   current.parts.push(new Blob([pcm])); // Blob Chrome может вытеснить на диск, память не растёт
   current.bytes += pcm.length;
   current.frames += left.length;
@@ -91,7 +91,7 @@ async function stop() {
         createdAt: Date.now(),
         seconds: current.frames / current.sampleRate,
         sampleRate: current.sampleRate,
-        blob: new Blob([wavHeader(current.bytes, current.sampleRate), ...current.parts], { type: 'audio/wav' }),
+        blob: new Blob([wavHeader(current.bytes, current.sampleRate, { float: true }), ...current.parts], { type: 'audio/wav' }),
       });
       events.postMessage({ type: 'saved' });
     }

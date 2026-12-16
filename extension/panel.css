@@ -21,15 +21,15 @@ header { display: flex; align-items: baseline; justify-content: space-between; }
 h1 { font-size: 22px; font-weight: 700; color: var(--amber); }
 #clock { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .label { font-size: 12px; color: var(--muted); }
-.source { margin-top: 12px; min-height: 58px; }
-#source, #last-title {
+.source { margin: 12px 0; min-height: 58px; }
+#source, #wave-title {
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
 }
-#scope { display: block; width: 100%; height: 96px; margin: 12px 0; background: var(--block); border-radius: 8px; }
+#scope { display: block; width: 100%; height: 96px; margin: 0 0 12px; background: var(--block); border-radius: 8px; }
 button {
   font: inherit;
   font-weight: 600;
@@ -48,9 +48,25 @@ button:disabled { opacity: .5; cursor: default; }
 #record.on { background: var(--text); }
 #note { margin-top: 10px; color: var(--amber); }
 #note:empty { display: none; }
-#last { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--block); }
-.player { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
-#play { min-width: 92px; }
-#seek { flex: 1; min-width: 0; accent-color: var(--amber); }
-#last-time { font-variant-numeric: tabular-nums; color: var(--muted); }
+#editor { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--block); }
+#wave { display: block; width: 100%; height: 140px; margin: 12px 0; background: var(--block); border-radius: 8px; touch-action: none; }
+.range { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; font-variant-numeric: tabular-nums; }
+.range label { font-size: 12px; color: var(--muted); }
+.range input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--block);
+  border: 0;
+  border-radius: 6px;
+}
+#selected { display: inline-block; padding: 6px 0; font-weight: 600; white-space: nowrap; }
+.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.tools button { padding: 10px 6px; }
+[aria-pressed="true"] { color: var(--bg); background: var(--amber); }
+[aria-pressed="true"]:hover { background: #ffb84d; }
 #save { width: 100%; }

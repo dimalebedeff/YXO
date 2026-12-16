@@ -1,5 +1,5 @@
 // Сквозная проверка в установленном Chrome с временным профилем.
-// Откроет окно и несколько секунд будет тихо пищать.
+// Откроет окно Chrome, звук в колонки не идёт.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -17,7 +17,7 @@ mkdirSync(join(profile, 'Default'), { recursive: true });
 writeFileSync(join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: out } }));
 
 const RATE = 48000;
-const AMP = 0.05; // тихо: тон слышен в колонках
+const AMP = 0.05;
 const sine = (f) => Float32Array.from({ length: RATE * 20 }, (_, i) => AMP * Math.sin((2 * Math.PI * f * i) / RATE));
 const pcm = encodePcm24(sine(440), sine(660));
 const tone = Buffer.concat([Buffer.from(wavHeader(pcm.length, RATE)), pcm]);
@@ -29,6 +29,8 @@ const pages = {
     const c=new AudioContext(),m=c.createChannelMerger(2);m.connect(c.destination);
     [440,660].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();g.gain.value=AMP;o.frequency.value=f;o.connect(g).connect(m,0,i);o.start()})}</script>`,
   '/iframe': `<title>Чужой iframe</title><iframe allow=autoplay src="http://localhost:PORT/element"></iframe>`,
+  '/loud': `<title>Громко</title><button id=b>play</button><script>b.onclick=()=>{
+    const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=1.5;o.frequency.value=100;o.connect(g).connect(c.destination);o.start()}</script>`,
   '/silent': '<title>Тишина</title>',
 };
 const server = createServer((req, res) => {
@@ -47,7 +49,7 @@ const browser = await puppeteer.launch({
   userDataDir: profile,
   pipe: true,
   enableExtensions: true,
-  args: ['--window-size=1200,800'],
+  args: ['--window-size=1200,900', '--disable-audio-output'], // вывод в никуда, но захват работает,
 });
 
 const wavs = () => (existsSync(join(out, 'yxo')) ? readdirSync(join(out, 'yxo')) : [])
@@ -82,6 +84,21 @@ try {
   await worker.evaluate(() => new Promise((r) => { setTimeout(r, 300); }));
 
   let panel;
+  const click = (sel) => panel.evaluate((x) => document.querySelector(x).click(), sel);
+  const label = (text) => panel.waitForFunction((t) => document.getElementById('record').textContent === t, {}, text);
+  async function save() {
+    const before = wavs();
+    await click('#save');
+    let file;
+    for (let i = 0; i < 50 && !file; i++) {
+      await sleep(100);
+      file = wavs().find((f) => !before.includes(f));
+    }
+    assert.ok(file, `файл не скачался: ${await panel.$eval('#note', (e) => e.textContent)}`);
+    assert.match(file, /^yxo[\\/].+ \d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d+\))?\.wav$/, 'папка и имя файла');
+    await sleep(300);
+    return file;
+  }
   for (const path of ['/element', '/webaudio', '/iframe']) {
     const page = await browser.newPage();
     await page.goto(base + path);
@@ -103,27 +120,15 @@ try {
 
     const frame = path === '/iframe' ? page.frames()[1] : page;
     await (await frame.$('#b')).click(); // настоящий клик: без жеста Chrome не даст играть
-    const click = (sel) => panel.evaluate((s) => document.querySelector(s).click(), sel);
-    const label = (text) => panel.waitForFunction((t) => document.getElementById('record').textContent === t, {}, text);
-
     await click('#record');
     await label('Стоп');
     await sleep(3000);
     await panel.screenshot({ path: join(out, `panel${path.replace('/', '-')}.png`) });
     await click('#record');
     await label('Старт');
-    await panel.waitForFunction(() => !document.getElementById('last').hidden);
+    await panel.waitForFunction(() => !document.getElementById('editor').hidden);
     await sleep(200);
-    const before = wavs();
-    await click('#save');
-    let file;
-    for (let i = 0; i < 50 && !file; i++) {
-      await sleep(100);
-      file = wavs().find((f) => !before.includes(f));
-    }
-    assert.ok(file, `файл не скачался: ${await panel.$eval('#note', (e) => e.textContent)}`);
-    await sleep(300);
-    assert.match(file, /^yxo[\\/].+ \d{4}-\d\d-\d\d \d\d-\d\d-\d\d\.wav$/, 'папка и имя файла');
+    const file = await save();
     const a = analyse(join(out, file));
     console.log(path, file, Object.fromEntries(Object.entries(a).map(([k, v]) => [k, +v.toFixed(4)])));
     assert.ok(a.seconds > 2.5 && a.seconds < 4.5, 'длительность');
@@ -131,6 +136,66 @@ try {
     assert.ok(a.L660 < AMP * 0.02 && a.R440 < AMP * 0.02, 'каналы не смешаны');
     await page.close();
   }
+
+  // Редактор на последней записи.
+  const value = (id) => panel.$eval(id, (e) => +e.value);
+  const type = (id, v) => panel.$eval(id, (e, x) => { e.value = x; e.dispatchEvent(new Event('change')); }, v);
+  await type('#from', 0.5);
+  await type('#to', 1.75);
+  let cut = analyse(join(out, await save()));
+  assert.equal(cut.seconds, 1.25, 'вырезан ровно выделенный кусок');
+  assert.ok(Math.abs(cut.L440 - AMP) < AMP * 0.05, 'громкость не тронута');
+  await click('#normalize');
+  cut = analyse(join(out, await save()));
+  assert.ok(Math.abs(cut.L440 - 0.966) < 0.02, `нормализация: ${cut.L440}`);
+
+  const wave = await panel.$('#wave');
+  const box = await wave.boundingBox();
+  const y = box.y + 30;
+  const total = await panel.$eval('#to', (e) => +e.max);
+  const at = (t) => box.x + (t / total) * box.width;
+  const drag = async (a, b) => {
+    await panel.mouse.move(at(a), y);
+    await panel.mouse.down();
+    await panel.mouse.move(at(b), y, { steps: 5 });
+    await panel.mouse.up();
+  };
+  await drag(1.75, 2.5); // правая ручка
+  assert.ok(Math.abs((await value('#to')) - 2.5) < 0.03 && (await value('#from')) === 0.5, 'ручка конца');
+  await drag(1.8, 1); // новое выделение справа налево
+  assert.ok(Math.abs((await value('#from')) - 1) < 0.03 && Math.abs((await value('#to')) - 1.8) < 0.03, 'новое выделение');
+
+  await click('#loop');
+  await click('#play');
+  await sleep(1300); // дольше выделения: луп обязан играть дальше
+  assert.equal(await panel.$eval('#play', (e) => e.textContent), 'Пауза', 'луп играет');
+  await panel.screenshot({ path: join(out, 'panel-editor.png') });
+  await click('#loop');
+  await panel.waitForFunction(() => document.getElementById('play').textContent === 'Слушать');
+  await click('#normalize');
+  console.log('редактор: ок');
+
+  // Громкий источник: запись не должна срезать пики, файл не должен перегружаться.
+  const loud = await browser.newPage();
+  await loud.goto(`${base}/loud`);
+  await loud.bringToFront();
+  await extension.triggerAction(loud);
+  await panel.waitForFunction(() => document.getElementById('source').textContent === 'Громко');
+  await (await loud.$('#b')).click();
+  await sleep(300);
+  await click('#record');
+  await label('Стоп');
+  await sleep(1500);
+  await click('#record');
+  await label('Старт');
+  await panel.waitForFunction(() => document.getElementById('wave-title').textContent === 'Громко');
+  const peak = await panel.evaluate(async () => {
+    const { latestRecording } = await import('/lib/store.js');
+    const f = new Float32Array((await (await latestRecording()).blob.arrayBuffer()).slice(44));
+    return f.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  });
+  console.log('пик громкого источника в записи:', peak);
+  await loud.close();
 
   // Вкладку закрыли во время записи: записанное должно сохраниться.
   const page = await browser.newPage();
@@ -141,7 +206,7 @@ try {
   await panel.evaluate(() => document.getElementById('record').click());
   await panel.waitForFunction(() => /Сейчас тишина/.test(document.getElementById('note').textContent), { timeout: 8000 });
   await page.close();
-  await panel.waitForFunction(() => document.getElementById('last-title').textContent === 'Тишина');
+  await panel.waitForFunction(() => document.getElementById('wave-title').textContent === 'Тишина');
   console.log('закрытие вкладки и предупреждение о тишине: ок');
   await panel.screenshot({ path: join(out, 'panel-idle.png') });
 } finally {
