@@ -6,7 +6,7 @@ import { createAnalyser, FIELDS, HOP } from '../extension/lib/spectrum.js';
 import { shape } from '../extension/lib/shape.js';
 import { key, tempo } from '../extension/lib/music.js';
 import { gainAt, speedGain } from '../extension/lib/pointer.js';
-import { clock, fileName, parseTime, stamp } from '../extension/lib/names.js';
+import { clock, label, parseTime, songTitle, stamp } from '../extension/lib/names.js';
 
 test('PCM 24 бит: чередование каналов, знак и ограничение', () => {
   const b = Buffer.from(encodePcm24(new Float32Array([0, 1, -1]), new Float32Array([0.5, 2, -0.5])));
@@ -23,13 +23,17 @@ test('заголовок WAV', () => {
   assert.equal(h.readUInt32LE(40), 600);
 });
 
-test('имя файла', () => {
-  const d = new Date(2026, 11, 16, 9, 5, 7);
-  assert.equal(fileName('(3) AC/DC: "Live"?', d, 'wav'), 'AC DC Live 2026-12-16 09-05-07.wav');
-  assert.equal(fileName('Loop', d, 'wav', { bpm: 95, key: 'F# minor' }), '95 BPM F# minor Loop 2026-12-16 09-05-07.wav');
-  assert.equal(fileName('Loop', d, 'wav', { bpm: null, key: 'C major' }), 'C major Loop 2026-12-16 09-05-07.wav');
-  assert.equal(fileName('...', d, 'wav'), 'Запись 2026-12-16 09-05-07.wav');
-  assert.equal(fileName('a​b‮', d, 'mp3'), 'ab 2026-12-16 09-05-07.mp3');
+test('имя записи', () => {
+  const createdAt = new Date(2026, 11, 17, 0, 3, 7).getTime();
+  const name = (title, more) => label({ title, createdAt, ...more });
+  assert.equal(name('Loop', { bpm: 95, key: 'F# minor' }), '2026-12-17 00-03 95bpm F#m Loop');
+  assert.equal(name('Loop', { bpm: null, key: 'C major' }), '2026-12-17 00-03 Cmaj Loop');
+  assert.equal(name('(3) AC/DC: "Live"? - YouTube'), '2026-12-17 00-03 AC DC Live');
+  assert.equal(name('...'), '2026-12-17 00-03 Запись');
+  assert.equal(name('a​b‮'), '2026-12-17 00-03 ab');
+  assert.equal(songTitle('Stream Loop by X | Listen online for free on SoundCloud'), 'Stream Loop by X');
+  assert.equal(songTitle('How YouTube works - part 2'), 'How YouTube works - part 2');
+  assert.equal(songTitle('YouTube'), 'YouTube');
 });
 
 test('часы', () => {

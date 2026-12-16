@@ -85,13 +85,21 @@ function analyse(file) {
 }
 
 try {
-  const extension = await browser.installExtension(join(root, 'extension'));
+  const extension = await browser.installExtension(process.env.YXO_EXTENSION ?? join(root, 'extension'));
   // Сразу после установки обработчик иконки ещё не зарегистрирован.
   const worker = await (await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().includes(extension.id))).worker();
   await worker.evaluate(() => new Promise((r) => { setTimeout(r, 300); }));
 
   let panel;
   const click = (sel) => panel.evaluate((x) => document.querySelector(x).click(), sel);
+  // Новая запись только открывает стартовый экран
+  const fresh = async () => {
+    if ((await panel.evaluate(() => document.body.dataset.view)) !== 'editor') return;
+    await click('#again');
+    await sleep(300);
+    assert.equal(await panel.evaluate(() => document.body.dataset.view), 'live');
+    assert.equal((await panel.$eval('#record', (e) => e.textContent)).trim(), 'Старт', 'запись сама не началась');
+  };
   const ready = (view) => panel.waitForFunction((v) => document.body.dataset.view === v, {}, view);
   const recording = () => panel.waitForFunction(() => {
     const b = document.getElementById('record');
@@ -110,7 +118,8 @@ try {
     await panel.waitForFunction((t) => document.getElementById('again').title.endsWith(t), {}, title);
     await (await page.$('#b')).click();
     await sleep(300);
-    await click((await panel.evaluate(() => document.body.dataset.view)) === 'editor' ? '#again' : '#record');
+    await fresh();
+    await click('#record');
     await recording();
     await sleep(ms);
   }
@@ -123,7 +132,7 @@ try {
       file = files().find((f) => !before.includes(f));
     }
     assert.ok(file, `файл не скачался: ${await panel.$eval('#note', (e) => e.textContent)}`);
-    assert.match(file, /^yxo[\\/].+ \d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d+\))?\.(wav|mp3)$/, 'папка и имя файла');
+    assert.match(file, /^yxo[\\/]\d{4}-\d\d-\d\d \d\d-\d\d .+\.(wav|mp3)$/, 'папка и имя файла');
     await sleep(300);
     return file;
   }
@@ -134,7 +143,8 @@ try {
 
     if (panel) {
       await sleep(300);
-      await click('#again'); // на новой вкладке иконку ещё не нажимали
+      await fresh();
+      await click('#record'); // на новой вкладке иконку ещё не нажимали
       await panel.waitForFunction(() => /Нажми иконку/.test(document.getElementById('note').textContent));
     }
     await extension.triggerAction(page);
@@ -164,7 +174,8 @@ try {
 
     const frame = path === '/iframe' ? page.frames()[1] : page;
     await (await frame.$('#b')).click(); // настоящий клик: без жеста Chrome не даст играть
-    await click((await panel.evaluate(() => document.body.dataset.view)) === 'editor' ? '#again' : '#record');
+    await fresh();
+    await click('#record');
     await recording();
     await sleep(3000);
     await click('#record');
@@ -266,7 +277,7 @@ try {
   assert.match(await save(), /Мой #1 луп/); // # бывает и в тональности
   await click('#history-open');
   await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 3);
-  assert.equal(await text('#history li .name'), 'Мой #1 луп');
+  assert.match(await text('#history li .name'), /^\d{4}-\d\d-\d\d \d\d-\d\d .*Мой #1 луп$/);
   await panel.evaluate(() => document.querySelectorAll('#history .open')[1].click());
   await openedTitle('Web Audio');
   await click('#play');
@@ -278,7 +289,7 @@ try {
     document.getElementById('grab').dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
     return data.getData('DownloadURL');
   });
-  assert.match(dragged, /^audio\/wav:([A-G]#? (major|minor) )?Web Audio [^:]+\.wav:blob:chrome-extension:/);
+  assert.match(dragged, /^audio\/wav:\d{4}-\d\d-\d\d \d\d-\d\d ([A-G]#?(m|maj) )?Web Audio\.wav:blob:chrome-extension:/);
 
   // С помощником файл уходит ему целиком, а перетаскивание Chrome отменяется
   const passed = await panel.evaluate(async () => {
@@ -296,7 +307,7 @@ try {
     wave.click(); // кнопку отпустили раньше, чем помощник подхватил
     return { first: said[0], cancelled: event.defaultPrevented, same, size: bytes.length, play: document.getElementById('play').textContent.trim() };
   });
-  assert.ok(passed.first.type === 'file' && /Web Audio .+\.wav$/.test(passed.first.name) && passed.size > 1000);
+  assert.ok(passed.first.type === 'file' && / Web Audio\.wav$/.test(passed.first.name) && passed.size > 1000);
   assert.ok(passed.cancelled && passed.same && passed.play === 'Play', 'передача помощнику');
   await panel.reload(); // дальше снова без помощника
   console.log('передача помощнику: ок');
@@ -314,9 +325,22 @@ try {
 
   // Темп и тональность стоят в начале имени, даже если сохранить до конца расчёта
   await click('#trim');
-  assert.ok((await save()).startsWith(join('yxo', `95 BPM ${await text('#key')} Бит для проверки волны`)), 'имя файла');
+  const inName = (await save()).slice(4, -4);
+  const short = (await text('#key')).replace(' minor', 'm').replace(' major', 'maj');
+  assert.ok(inName.endsWith(` 95bpm ${short} Бит для проверки волны`), inName);
+  const inList = async () => {
+    await click('#history-open');
+    await panel.waitForFunction(() => !document.getElementById('history').hidden);
+    const name = await text('#history li .name');
+    await panel.keyboard.press('Escape');
+    return name;
+  };
+  assert.equal(await inList(), inName, 'в списке то же имя, что у файла');
   await click('#bpm');
-  assert.ok((await save()).includes('190 BPM'), 'темп сменили кликом');
+  assert.ok((await save()).includes(' 190bpm '), 'темп сменили кликом');
+  await click('#trim');
+  assert.ok((await save()).includes(' 190bpm '), 'поправка темпа переживает обрезку');
+  assert.match(await inList(), / 190bpm /);
   await click('#bpm');
 
   // Настоящая мышь: захват волны начинает перетаскивание, выделение при этом не меняется
@@ -386,7 +410,8 @@ try {
   await page.bringToFront();
   await extension.triggerAction(page);
   await panel.waitForFunction(() => document.getElementById('again').title.endsWith('Тишина'));
-  await click('#again');
+  await fresh();
+  await click('#record');
   await panel.waitForFunction(() => /Сейчас тишина/.test(document.getElementById('note').textContent), { timeout: 8000 });
   await page.close();
   await openedTitle('Тишина');
@@ -436,7 +461,7 @@ try {
   await shot('history-delete');
   await click('#history .delete');
   await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 9);
-  assert.equal((await rows())[0], 't10');
+  assert.match((await rows())[0], / t10$/);
   await click('#history .open');
   await openedTitle('t10');
   await click('#history-open');

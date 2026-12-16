@@ -3,8 +3,8 @@ import * as helper from './drag.js';
 import * as editor from './editor.js';
 import * as live from './live.js';
 import { refract } from './lib/glass.js';
-import { clock } from './lib/names.js';
-import { listRecordings, recoverRecordings, removeRecording, renameRecording } from './lib/store.js';
+import { clock, label, songTitle } from './lib/names.js';
+import { listRecordings, recoverRecordings, removeRecording } from './lib/store.js';
 
 const $ = (id) => document.getElementById(id);
 const events = new BroadcastChannel('yxo');
@@ -15,6 +15,7 @@ const SILENCE_SECONDS = 3;
 
 let state = { status: 'idle' };
 let tab = null;
+let grantedAt = 0; // когда увидели, что вкладку разрешили записывать
 let heardAt = 0;
 let editing = false; // в редакторе открыта запись
 let opening = false; // запись загружается
@@ -25,7 +26,9 @@ let opening = false; // запись загружается
 const granted = () => Boolean(tab?.url);
 
 async function refreshTab() {
+  const before = granted() ? tab.id : null;
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (granted() && tab.id !== before) grantedAt = Date.now();
   render();
 }
 
@@ -35,12 +38,12 @@ function render() {
   const recording = status === 'starting' || status === 'recording';
   document.body.dataset.view = editing && status === 'idle' ? 'editor' : 'live';
   $('live').dataset.recording = busy;
-  $('source').textContent = busy ? state.title ?? '' : granted() ? tab.title : NEED_CLICK;
+  $('source').textContent = busy ? songTitle(state.title) : granted() ? songTitle(tab.title) : NEED_CLICK;
   const button = $('record');
   button.querySelector('span').textContent = recording ? 'Стоп' : busy ? 'Сохраняю' : 'Старт';
   button.querySelector('use').setAttribute('href', busy ? '#i-stop' : '#i-dot');
   button.disabled = busy && status !== 'recording';
-  $('again').title = granted() ? `Новая запись: ${tab.title}` : 'Новая запись';
+  $('again').title = granted() ? `Новая запись: ${songTitle(tab.title)}` : 'Новая запись';
 }
 
 function setState(next) {
@@ -53,6 +56,13 @@ function note(text = '', stay = false) {
   clearTimeout(noteTimer);
   if ($('note').textContent !== text) $('note').textContent = text;
   if (text && !stay) noteTimer = setTimeout(note, 4000);
+}
+
+function closeEditor() {
+  editor.stop();
+  editing = false;
+  note();
+  render();
 }
 
 // --- Запись ---
@@ -105,7 +115,10 @@ $('record').addEventListener('click', () => {
   if (state.status === 'recording') send('stop').catch((error) => note(error.message));
   else start();
 });
-$('again').addEventListener('click', start);
+$('again').addEventListener('click', () => { // сама запись начинается только по Старту
+  closeEditor();
+  $('record').focus({ focusVisible: false });
+});
 
 function onAudio(message) {
   if (state.status !== 'recording') return;
@@ -119,7 +132,8 @@ function onAudio(message) {
 
 /** Клик по иконке разрешает запись вкладки. Если разрешать нечего, он закрывает панель. Запись при этом продолжается. */
 async function onIcon(tabId) {
-  if (tab?.id === tabId && granted()) return window.close();
+  // Только что полученное разрешение могло прийти от этого же клика
+  if (tab?.id === tabId && granted() && Date.now() - grantedAt > 300) return window.close();
   await refreshTab();
   if (tab?.id !== tabId) return; // клик был в другом окне
   if (granted()) note();
@@ -177,7 +191,7 @@ function deleteButton(recording) {
   const reset = () => {
     button.classList.remove('sure');
     button.innerHTML = '<svg aria-hidden="true"><use href="#i-delete"/></svg>';
-    button.setAttribute('aria-label', `Удалить запись ${recording.title}`);
+    button.setAttribute('aria-label', `Удалить запись ${label(recording)}`);
   };
   button.type = 'button';
   button.className = 'delete';
@@ -196,9 +210,7 @@ function deleteButton(recording) {
     button.disabled = true;
     await removeRecording(recording.id);
     if (editing && recording.id === editor.current()?.id) {
-      editor.stop();
-      editing = false;
-      render();
+      closeEditor();
     }
     const left = (await listRecordings()).length;
     $('ready-history').parentElement.classList.toggle('empty', !left);
@@ -216,7 +228,7 @@ async function showHistory() {
     button.type = 'button';
     button.className = 'open';
     button.innerHTML = '<svg aria-hidden="true"><use href="#i-play"/></svg><span class="name"></span><span class="time"></span>';
-    button.querySelector('.name').textContent = recording.title;
+    button.querySelector('.name').textContent = label(recording);
     button.querySelector('.time').textContent = clock(recording.seconds);
     button.setAttribute('aria-current', editing && recording.id === editor.current()?.id);
     button.addEventListener('click', async () => {
@@ -250,8 +262,7 @@ $('title').addEventListener('change', async () => {
   const recording = editor.current();
   const title = $('title').value.trim() || recording.title;
   $('title').value = title;
-  editor.renamed(title); // сначала в памяти: файл могут сохранить сразу же
-  await renameRecording(recording.id, title);
+  await editor.rename(title);
 });
 $('title').addEventListener('keydown', (event) => { if (event.key === 'Enter') $('title').blur(); });
 
@@ -275,7 +286,7 @@ $('save').addEventListener('click', async () => {
 });
 
 // Перетаскивание самой волны: наружу уходит WAV
-const NEED_HELPER = 'Чтобы тянуть в DAW, один раз установи помощник: helper/install.ps1. В папку можно и без него.';
+const NEED_HELPER = 'Чтобы тянуть в DAW, один раз запусти install.cmd из папки yxo. В папку можно и без него.';
 
 /** Кнопку мыши могли отпустить до того, как помощник подхватил файл. Это не клик. */
 function ignoreClick() {
@@ -287,13 +298,13 @@ function ignoreClick() {
 helper.onError((text) => note(`Не получилось перетащить: ${text}`));
 helper.connect();
 $('grab').addEventListener('dragstart', (event) => {
-  const file = editor.wav();
   if (helper.available()) {
     event.preventDefault();
     ignoreClick();
-    helper.start(file).catch((error) => note(`Не получилось перетащить: ${error.message}`));
+    helper.start(editor.namedWav()).catch((error) => note(`Не получилось перетащить: ${error.message}`));
     return;
   }
+  const file = editor.wav();
   event.dataTransfer.effectAllowed = 'copy';
   event.dataTransfer.setData('DownloadURL', `audio/wav:${file.name}:${file.url}`);
   event.dataTransfer.setDragImage(editor.thumbnail(), 20, 24);

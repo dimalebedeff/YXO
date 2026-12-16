@@ -32,9 +32,10 @@ const base64 = (blob) => new Promise((resolve, reject) => {
   reader.readAsDataURL(blob);
 });
 
-/** Передаёт файл помощнику, пока кнопка мыши зажата. Дальше его тянет он. */
-export async function start({ blob, name }) {
+/** Передаёт файл (Promise) помощнику, пока кнопка мыши зажата. Дальше его тянет он. */
+export async function start(file) {
   const to = port;
+  const { blob, name } = await file;
   to.postMessage({ type: 'file', name });
   for (let at = 0; at < blob.size; at += PART) {
     to.postMessage({ type: 'data', data: await base64(blob.slice(at, at + PART)) });

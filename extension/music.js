@@ -1,6 +1,8 @@
 // Строка «95 BPM   F# minor» под длиной сэмпла. Считает в отдельном потоке, панель не ждёт.
 const SHORTEST = 10; // с: короткий сэмпл слушаем вместе с тем, что вокруг него
 const LONGEST = 60;
+const SLOWEST = 40;
+const FASTEST = 250; // BPM: за этими пределами поправка кликом уже не подходит
 const DELAY = 250; // мс, чтобы не считать на каждое движение
 
 const bpmButton = document.getElementById('bpm');
@@ -11,6 +13,8 @@ let last = 0;
 let timer;
 let bpm = null;
 let key = null;
+let factor = 1; // во сколько раз темп поправили кликом
+let changed = () => {};
 let waiting = []; // кто ждёт конца расчёта
 let busy = false;
 
@@ -31,21 +35,23 @@ function finish() {
 
 worker.onmessage = ({ data }) => {
   if (data.id !== last) return;
-  show(data.bpm, data.key);
+  const corrected = data.bpm * factor;
+  show(corrected >= SLOWEST && corrected <= FASTEST ? corrected : data.bpm, data.key);
+  changed({ bpm, key, factor });
   finish();
 };
 worker.onerror = finish;
 
-/** То, что сейчас на экране: { bpm, key }, неизвестное null. */
-export const info = () => ({ bpm, key });
-
 /** Ждёт, пока досчитается последнее изменение. */
 export const settled = () => (busy ? new Promise((resolve) => { waiting.push(resolve); }) : Promise.resolve());
 
-export function clear() {
+/** Показывает то, что уже известно о записи. onChange получает { bpm, key, factor }, когда они меняются. */
+export function open(recording, onChange) {
   clearTimeout(timer);
   last++;
-  show(null, null);
+  factor = recording.factor ?? 1;
+  changed = onChange;
+  show(recording.bpm ?? null, recording.key ?? null);
   finish();
 }
 
@@ -64,6 +70,8 @@ export function analyse([left, right], rate, start, end) {
 
 // Темп вдвое больше или меньше на слух часто одинаково верен, поэтому переключается кликом
 bpmButton.addEventListener('click', () => {
-  bpm = bpm >= 110 ? bpm / 2 : bpm * 2;
-  bpmButton.textContent = `${bpm} BPM`;
+  const times = bpm >= 110 ? 0.5 : 2;
+  factor *= times;
+  show(bpm * times, key);
+  changed({ bpm, key, factor });
 });

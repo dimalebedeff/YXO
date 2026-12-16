@@ -45,10 +45,11 @@ export const createRecording = (data) =>
 export const addChunk = (id, index, chunk) =>
   change('chunks', (tx) => wrap(tx.objectStore('chunks').add(chunk, [id, index])));
 
-export const renameRecording = (id, title) => change('recordings', async (tx) => {
+/** Меняет поля записи: название, темп, тональность. */
+export const updateRecording = (id, changes) => change('recordings', async (tx) => {
   const store = tx.objectStore('recordings');
   const old = await wrap(store.get(id));
-  if (old) store.put({ ...old, title });
+  if (old) store.put({ ...old, ...changes });
 });
 
 export const removeRecording = (id) => change(['recordings', 'chunks'], async (tx) => {

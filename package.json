@@ -1,12 +1,13 @@
 {
   "name": "yxo",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "scripts": {
     "icons": "node tools/make-icons.mjs",
     "test": "node --test tests/unit.test.mjs",
-    "test:e2e": "node tests/e2e.mjs"
+    "test:e2e": "node tests/e2e.mjs",
+    "release": "node tools/release.mjs"
   },
   "devDependencies": {
     "@breezystack/lamejs": "^1.2.7",

@@ -1,16 +1,31 @@
 const pad = (n) => String(n).padStart(2, '0');
 
-/** Имя файла: темп и тональность, если известны, потом заголовок вкладки без символов, которые не примут Windows и chrome.downloads. */
-export function fileName(title, date, ext, { bpm, key } = {}) {
-  const clean = (title ?? '')
-    .replace(/^\(\d+\+?\)\s*/, '') // счётчик уведомлений вида «(3) »
+const COUNTER = /^\(\d+\+?\)\s*/; // счётчик уведомлений вида «(3) »
+const SITE = /\s+[-–—|•]\s+(?:(?:Listen online[^|]*)?SoundCloud|YouTube(?: Music)?|Spotify|TikTok|VK(?: Видео| Музыка)?|ВКонтакте|Bandcamp|Twitch|Rutube|Sample Focus)\s*$/i;
+
+/** Название без счётчика уведомлений и хвоста вида « - YouTube». */
+export function songTitle(title) {
+  const full = (title ?? '').trim();
+  return full.replace(COUNTER, '').replace(SITE, '').trim() || full;
+}
+
+// F# minor -> F#m, C major -> Cmaj
+const shortKey = (key) => key?.replace(' minor', 'm').replace(' major', 'maj');
+
+/**
+ * Имя записи, одно и то же в списке и у файла: «2026-12-17 00-03 95bpm F#m Название». Неизвестное пропускается.
+ * Символы, которые не примут Windows и chrome.downloads, убраны.
+ */
+export function label({ title, createdAt, bpm, key }) {
+  const clean = songTitle(title)
     .replace(/[\\/:*?"<>|~%]/g, ' ')
     .replace(/\p{C}/gu, '')
     .replace(/\s+/g, ' ');
   const base = [...clean].slice(0, 70).join('').replace(/^[\s.]+|[\s.]+$/g, '') || 'Запись';
+  const date = new Date(createdAt);
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join('-');
-  return `${[bpm && `${bpm} BPM`, key, base, day, time].filter(Boolean).join(' ')}.${ext}`;
+  const time = `${pad(date.getHours())}-${pad(date.getMinutes())}`;
+  return [day, time, bpm && `${bpm}bpm`, shortKey(key), base].filter(Boolean).join(' ');
 }
 
 export function clock(seconds) {

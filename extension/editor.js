@@ -1,11 +1,11 @@
 // Редактор: волна, точная обрезка, прослушивание и готовый файл. Позиции внутри в сэмплах.
 import { peakOf, render, trimSilence } from './lib/audio.js';
 import { toMp3, toWav } from './lib/export.js';
-import { fileName, parseTime, stamp } from './lib/names.js';
+import { label, parseTime, songTitle, stamp } from './lib/names.js';
 import { FINE, speedGain } from './lib/pointer.js';
 import { shape } from './lib/shape.js';
 import { HOP } from './lib/spectrum.js';
-import { loadAudio } from './lib/store.js';
+import { loadAudio, updateRecording } from './lib/store.js';
 import * as music from './music.js';
 import { colorOf, contourPeak, dimmed, drawWave, fill, fit } from './lib/waveform.js';
 
@@ -52,8 +52,11 @@ export async function load(recording) {
     gain: fill(contourPeak(wave)),
     realGain: fill(peakOf(channels, 0, length)),
   };
-  $('title').value = recording.title;
-  music.clear();
+  $('title').value = songTitle(recording.title);
+  music.open(recording, (found) => {
+    Object.assign(recording, found);
+    updateRecording(recording.id, found).catch(console.error);
+  });
   const [start, end] = trimSilence(channels, rate, 0, take.length);
   select(start, end);
   const margin = (end - start) * MARGIN;
@@ -482,7 +485,7 @@ const packed = (blob) => ({ blob, url: URL.createObjectURL(blob) });
 // Имя собирается в последний момент: темп и название меняются, а звук остаётся тем же
 const named = (file, extension) => ({
   ...file,
-  name: fileName(take.recording.title, new Date(take.recording.createdAt), extension, music.info()),
+  name: `${label(take.recording)}.${extension}`,
 });
 
 /** WAV из выделения сразу, без ожидания: перетаскивание ждать не умеет. { blob, url, name } */
@@ -492,6 +495,12 @@ export function wav() {
     files.wav = Promise.resolve(ready);
   }
   return named(ready, 'wav');
+}
+
+/** WAV с окончательным именем: ждёт темп и тональность. */
+export async function namedWav() {
+  await music.settled();
+  return wav();
 }
 
 /** Файл в выбранном формате. Ждёт темп и тональность, они идут в имя. */
@@ -524,6 +533,7 @@ export function thumbnail() {
   return canvas;
 }
 
-export function renamed(title) {
-  take.recording.title = title;
+export async function rename(title) {
+  take.recording.title = title; // сначала в памяти: файл могут сохранить сразу же
+  await updateRecording(take.recording.id, { title });
 }
