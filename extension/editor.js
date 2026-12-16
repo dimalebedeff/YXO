@@ -5,6 +5,7 @@ import { fileName, parseTime, stamp } from './lib/names.js';
 import { shape } from './lib/shape.js';
 import { HOP } from './lib/spectrum.js';
 import { loadAudio } from './lib/store.js';
+import * as music from './music.js';
 import { colorOf, contourPeak, dimmed, drawWave, fill, fit } from './lib/waveform.js';
 
 const MIN_SECONDS = 0.01;
@@ -25,7 +26,8 @@ let selection = { start: 0, end: 0 };
 let view = { from: 0, to: 0 };
 let held = ''; // какую границу сейчас двигают
 let player = null;
-let file = null; // готовый файл для текущих настроек
+let files = {}; // готовые файлы для текущих настроек: формат -> Promise
+let ready = null; // готовый WAV
 
 const options = {
   loop: localStorage.loop === '1',
@@ -48,6 +50,7 @@ export async function load(recording) {
     realGain: fill(peakOf(channels, 0, length)),
   };
   $('title').value = recording.title;
+  music.clear();
   const [start, end] = trimSilence(channels, rate, 0, take.length);
   select(start, end);
   const margin = (end - start) * MARGIN;
@@ -74,6 +77,7 @@ function moveEdge(edge, at) {
 /** Окончательное изменение: старый файл не годится, а если звук играет, он начинается заново с новым куском. */
 function commit() {
   dropFile();
+  music.analyse(take.channels, take.rate, selection.start, selection.end);
   repaint();
   if (player) play();
 }
@@ -216,8 +220,10 @@ function place() {
     if (document.activeElement !== $(edge)) $(edge).value = stamp(selection[edge] / rate);
   }
   const left = clamp(toX(selection.start), 0, width);
-  $('ground').style.left = `${left}px`;
-  $('ground').style.width = `${clamp(toX(selection.end), 0, width) - left}px`;
+  for (const id of ['ground', 'grab']) {
+    $(id).style.left = `${left}px`;
+    $(id).style.width = `${clamp(toX(selection.end), 0, width) - left}px`;
+  }
   $('length').textContent = `${((selection.end - selection.start) / rate).toFixed(3)} с`;
   const from = clamp(view.from / length, 0, 1);
   $('window').style.left = `${from * 100}%`;
@@ -284,6 +290,9 @@ let drag = null;
 
 stage.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || !take) return;
+  // Внутри выделения волну тянут наружу как файл. С Shift там же начинается новое выделение
+  $('grab').draggable = !event.shiftKey;
+  if (event.target === $('grab') && !event.shiftKey) return;
   stage.setPointerCapture(event.pointerId);
   const edge = event.target.closest('[data-handle]')?.dataset.handle;
   if (edge) {
@@ -312,12 +321,14 @@ stage.addEventListener('pointermove', (event) => {
 
 stage.addEventListener('pointerup', () => {
   if (!drag) return;
-  const { moved, edge, from } = drag;
+  const { moved } = drag;
   drag = null;
   held = '';
   if (moved) commit();
-  else if (!edge && from >= selection.start && from < selection.end) play((from - selection.start) / take.rate);
   repaint();
+});
+$('grab').addEventListener('click', (event) => {
+  if (!event.shiftKey) play((toSample(eventX(event)) - selection.start) / take.rate);
 });
 stage.addEventListener('pointercancel', () => {
   drag = null;
@@ -438,38 +449,63 @@ $('format').addEventListener('click', () => {
   options.mp3 = !options.mp3;
   localStorage.mp3 = options.mp3 ? '1' : '0';
   showFormat();
-  dropFile();
 });
 
 // --- Готовый файл ---
 
 function dropFile() {
   // Сохранение или перетаскивание прошлого файла могло ещё не закончиться
-  const old = file;
-  if (old) old.done.then(({ url }) => setTimeout(() => URL.revokeObjectURL(url), 60000), () => {});
-  file = null;
+  for (const old of Object.values(files)) {
+    old.then(({ url }) => setTimeout(() => URL.revokeObjectURL(url), 60000), () => {});
+  }
+  files = {};
+  ready = null;
 }
 
-/** Собирает файл из выделения. { done: Promise, ready: { url, name, type } или null }. */
-export function prepare() {
-  if (file) return file;
-  const { recording, channels, rate } = take;
-  const data = render(channels, rate, selection.start, selection.end, options.normalize);
-  const finish = (blob, extension) => ({
-    url: URL.createObjectURL(blob),
-    name: fileName(recording.title, new Date(recording.createdAt), extension),
-    type: blob.type,
-  });
-  if (!options.mp3) {
-    const ready = finish(toWav(data, rate), 'wav');
-    file = { ready, done: Promise.resolve(ready) };
-    return file;
+const rendered = () => render(take.channels, take.rate, selection.start, selection.end, options.normalize);
+
+const named = (blob, extension) => ({
+  url: URL.createObjectURL(blob),
+  name: fileName(take.recording.title, new Date(take.recording.createdAt), extension),
+  type: blob.type,
+});
+
+/** WAV из выделения сразу, без ожидания: перетаскивание ждать не умеет. { url, name, type } */
+export function wav() {
+  if (!ready) {
+    ready = named(toWav(rendered(), take.rate), 'wav');
+    files.wav = Promise.resolve(ready);
   }
-  const mine = { ready: null, done: null };
-  mine.done = toMp3(data, rate).then((blob) => (mine.ready = finish(blob, 'mp3')));
-  mine.done.catch(() => { if (file === mine) file = null; });
-  file = mine;
-  return file;
+  return ready;
+}
+
+/** Файл в выбранном формате. */
+export async function prepare() {
+  if (!options.mp3) return wav();
+  const mine = files;
+  mine.mp3 ??= toMp3(rendered(), take.rate).then((blob) => named(blob, 'mp3'));
+  mine.mp3.catch(() => { delete mine.mp3; });
+  return mine.mp3;
+}
+
+/** Картинка под курсором: маленькая волна выделения. */
+export function thumbnail() {
+  const scale = devicePixelRatio || 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(180 * scale);
+  canvas.height = Math.round(48 * scale);
+  const g = canvas.getContext('2d');
+  const { width, height } = canvas;
+  drawWave(g, take.wave, {
+    width, height, scale, rate: take.rate, gain: take.gain, plain: true,
+    start: selection.start, step: (selection.end - selection.start) / width,
+  });
+  g.globalCompositeOperation = 'destination-over';
+  g.fillStyle = '#2a1f17';
+  g.beginPath();
+  g.roundRect(0, 0, width, height, 12 * scale);
+  g.fill();
+  return canvas;
 }
 
 export function renamed(title) {

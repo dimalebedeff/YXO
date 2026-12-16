@@ -4,6 +4,7 @@ import { encodePcm24, wavHeader } from '../extension/lib/wav.js';
 import { gainFor, render, trimSilence } from '../extension/lib/audio.js';
 import { createAnalyser, FIELDS, HOP } from '../extension/lib/spectrum.js';
 import { shape } from '../extension/lib/shape.js';
+import { key, tempo } from '../extension/lib/music.js';
 import { clock, fileName, parseTime, stamp } from '../extension/lib/names.js';
 
 test('PCM 24 бит: чередование каналов, знак и ограничение', () => {
@@ -98,4 +99,46 @@ test('разбор кусками совпадает с разбором цел�
 test('время обрезки', () => {
   assert.equal(stamp(61.2404), '01:01.240');
   assert.deepEqual(['1:02.5', '62,5', '0.3', 'abc', ''].map(parseTime), [62.5, 62.5, 0.3, null, null]);
+});
+
+/** Бочка на каждую долю, тарелка между ними, короткий звук на второй и четвёртой. */
+const beat = (bpm, seconds) => {
+  const out = new Float32Array(seconds * RATE);
+  const add = (at, length, f) => {
+    const from = Math.round(at * RATE);
+    for (let i = 0; i < length * RATE && from + i < out.length; i++) out[from + i] += f(i / RATE);
+  };
+  for (let n = 0; (n * 30) / bpm < seconds; n++) {
+    const at = (n * 30) / bpm;
+    if (n % 2 === 0) add(at, 0.2, (t) => 0.8 * Math.sin(2 * Math.PI * 55 * t) * Math.exp(-t * 20));
+    if (n % 4 === 2) add(at, 0.15, (t) => 0.5 * Math.sin(t * 1e7) * Math.exp(-t * 25));
+    add(at, 0.04, (t) => 0.15 * Math.sin(t * 3e7) * Math.exp(-t * 90));
+  }
+  return out;
+};
+
+test('темп', () => {
+  for (const bpm of [88, 95, 128, 140]) assert.equal(tempo(beat(bpm, 12), RATE), bpm);
+  assert.equal(tempo(new Float32Array(RATE * 5), RATE), null, 'тишина');
+});
+
+test('тональность', () => {
+  const chords = (list) => {
+    const out = new Float32Array(list.length * RATE);
+    list.forEach((notes, n) => {
+      for (let i = 0; i < RATE; i++) {
+        for (const note of notes) {
+          const f = 440 * 2 ** ((note - 69) / 12);
+          for (const h of [1, 2, 3]) out[n * RATE + i] += (0.1 / h) * Math.sin((2 * Math.PI * f * h * i) / RATE);
+        }
+      }
+    });
+    return out;
+  };
+  const minor = (n) => [n, n + 3, n + 7];
+  const major = (n) => [n, n + 4, n + 7];
+  // i iv V i и I IV V I
+  assert.equal(key(chords([minor(54), minor(59), major(61), minor(54)]), RATE), 'F# minor');
+  assert.equal(key(chords([major(60), major(65), major(67), major(60)]), RATE), 'C major');
+  assert.equal(key(beat(95, 8), RATE), null, 'у барабанов тональности нет');
 });

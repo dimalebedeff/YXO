@@ -53,6 +53,7 @@
     <div id="stage">
       <div id="ground"></div>
       <canvas id="wave" role="img" aria-label="Волна записи, цвет показывает частоту"></canvas>
+      <div id="grab" draggable="true" title="Тяни в DAW или в папку: упадёт WAV. Клик играет с этого места. С Shift новое выделение"></div>
       <i class="cut" data-cut="start"></i>
       <i class="cut" data-cut="end"></i>
       <i id="playhead" hidden></i>
@@ -65,6 +66,11 @@
       <label>Start<input id="start" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
       <output id="length"></output>
       <label>End<input id="end" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+    </div>
+
+    <div class="music">
+      <button id="bpm" type="button" title="Нажми, если темп вдвое больше или меньше" hidden></button>
+      <span id="key" hidden></span>
     </div>
 
     <div id="seam" class="glass" hidden>
@@ -85,7 +91,7 @@
       </div>
       <div class="line">
         <div class="glass drop-pair" data-lens='{"shift":22,"rim":20}'>
-          <button id="drag" type="button" class="tool" draggable="true" title="Зажми и перетащи в DAW или в папку"><svg aria-hidden="true"><use href="#i-drag"/></svg>В DAW</button>
+          <button id="drag" type="button" class="tool" draggable="true" title="Зажми и перетащи WAV в DAW или в папку"><svg aria-hidden="true"><use href="#i-drag"/></svg>В DAW</button>
           <button id="history-open" type="button" class="tool" aria-expanded="false"><svg aria-hidden="true"><use href="#i-clock"/></svg>Записи</button>
         </div>
         <div class="save">

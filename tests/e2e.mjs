@@ -215,7 +215,9 @@ try {
   const px = total / 0.86 / box.width; // по краям поля под ручки
   assert.ok(await drag(await handleX('end'), 60), 'лупа видна, пока тянешь');
   assert.ok(Math.abs((await seconds('#end')) - 1.75 - 60 * px) < 0.02 && (await seconds('#start')) === 0.5, 'ручка конца');
+  await panel.keyboard.down('Shift');
   await drag([box.x + 200, box.y + 60], -100); // новое выделение справа налево
+  await panel.keyboard.up('Shift');
   assert.ok(Math.abs((await seconds('#end')) - (await seconds('#start')) - 100 * px) < 0.02, 'новое выделение');
   const before = await seconds('#start');
   await panel.focus('[data-handle=start]');
@@ -243,12 +245,14 @@ try {
   console.log('история и переименование: ок');
 
   // Данные, которые уходят в систему при перетаскивании
-  const dragged = await panel.evaluate(() => {
+  for (const id of ['grab', 'drag']) {
+  const dragged = await panel.evaluate((id) => {
     const data = new DataTransfer();
-    document.getElementById('drag').dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
+    document.getElementById(id).dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
     return data.getData('DownloadURL');
-  });
+  }, id);
   assert.match(dragged, /^audio\/wav:Web Audio [^:]+\.wav:blob:chrome-extension:/);
+  }
 
   // Вид на настоящем материале
   const beat = await browser.newPage();
@@ -257,8 +261,32 @@ try {
   await shot('rec');
   await click('#record');
   await openedTitle('Бит для проверки волны');
-  await sleep(500);
+  await panel.waitForFunction(() => document.getElementById('bpm').textContent === '95 BPM');
+  console.log('темп и тональность:', await text('#bpm'), await text('#key'));
   await shot('edit');
+
+  // Настоящая мышь: захват волны начинает перетаскивание, выделение при этом не меняется
+  const cdp = await panel.createCDPSession();
+  await cdp.send('Input.setInterceptDrags', { enabled: true });
+  const caught = new Promise((resolve) => { cdp.once('Input.dragIntercepted', resolve); });
+  const [from, to] = [await seconds('#start'), await seconds('#end')];
+  const grab = await (await panel.$('#grab')).boundingBox();
+  // Перехват видит только мышь из своей же сессии
+  const mouse = (type, dx, buttons) => cdp.send('Input.dispatchMouseEvent',
+    { type, x: grab.x + dx, y: grab.y + 100, button: 'left', buttons, clickCount: 1 });
+  await mouse('mousePressed', 120, 1);
+  mouse('mouseMoved', 130, 1).catch(() => {});
+  mouse('mouseMoved', 160, 1).catch(() => {});
+  const { data } = await Promise.race([caught, sleep(3000).then(() => { throw new Error('перетаскивание не началось'); })]);
+  assert.equal(data.dragOperationsMask, 1, 'копирование');
+  await cdp.send('Input.dispatchDragEvent', { type: 'dragCancel', x: 0, y: 0, data });
+  await mouse('mouseReleased', 160, 0);
+  await cdp.send('Input.setInterceptDrags', { enabled: false });
+  assert.deepEqual([await seconds('#start'), await seconds('#end')], [from, to]);
+  await panel.mouse.click(grab.x + 120, grab.y + 100);
+  assert.equal((await text('#play')).trim(), 'Stop', 'клик по волне играет');
+  await click('#play');
+  console.log('захват волны: ок');
   await click('#loop');
   await click('#normalize');
   await sleep(300);

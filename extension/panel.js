@@ -217,7 +217,7 @@ $('save').addEventListener('click', async () => {
   const button = $('save');
   button.disabled = true;
   try {
-    const { url, name } = await editor.prepare().done;
+    const { url, name } = await editor.prepare();
     await chrome.downloads.download({ url, filename: `yxo/${name}`, conflictAction: 'uniquify' });
     note('Файл сохраняется в Загрузки/yxo');
   } catch (error) {
@@ -227,19 +227,16 @@ $('save').addEventListener('click', async () => {
   }
 });
 
-// Перетаскивание не умеет ждать, поэтому файл готовим заранее, когда мышь подошла к кнопке
-$('drag').addEventListener('pointerenter', () => { editor.prepare(); });
-$('drag').addEventListener('dragstart', (event) => {
-  const { ready } = editor.prepare();
-  if (!ready) {
-    event.preventDefault();
-    note('MP3 ещё готовится, попробуй через секунду');
-    return;
-  }
-  event.dataTransfer.effectAllowed = 'copy';
-  event.dataTransfer.setData('DownloadURL', `${ready.type}:${ready.name}:${ready.url}`);
-});
-$('drag').addEventListener('click', () => note('Зажми кнопку и перетащи сэмпл в DAW или в папку'));
+// Перетаскивание самой волны или кнопки «В DAW»: наружу уходит WAV
+for (const id of ['grab', 'drag']) {
+  $(id).addEventListener('dragstart', (event) => {
+    const { type, name, url } = editor.wav();
+    event.dataTransfer.effectAllowed = 'copy';
+    event.dataTransfer.setData('DownloadURL', `${type}:${name}:${url}`);
+    event.dataTransfer.setDragImage(editor.thumbnail(), 20, 24);
+  });
+}
+$('drag').addEventListener('click', () => note('Зажми кнопку или саму волну и перетащи в DAW или в папку'));
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') hideHistory();
