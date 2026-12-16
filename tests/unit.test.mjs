@@ -148,10 +148,10 @@ test('тональность', () => {
 
 test('точность по скорости мыши', () => {
   assert.equal(gainAt(0), 0.1);
-  assert.equal(gainAt(1000), 1);
-  assert.ok(gainAt(150) < gainAt(250) && gainAt(250) < gainAt(400));
+  assert.equal(gainAt(150), 1); // обычное неспешное движение не замедляется
+  assert.ok(gainAt(40) < gainAt(70) && gainAt(70) < gainAt(120));
   const slow = speedGain(0);
   for (let t = 40; t < 800; t += 40) assert.equal(slow(1, t), 0.1); // 25 px/с
-  assert.ok(slow(10, 776) < 1, 'разгон без скачка');
+  assert.ok(slow(3, 776) < 1, 'разгон без скачка');
   assert.equal([792, 808, 824, 840, 856].map((t) => slow(10, t)).at(-1), 1);
 });

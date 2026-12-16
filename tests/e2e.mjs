@@ -234,7 +234,7 @@ try {
   await panel.mouse.down();
   for (let i = 1; i <= 20; i++) {
     await panel.mouse.move(ex - i, ey);
-    await sleep(40);
+    await sleep(60);
   }
   assert.equal(await panel.$eval('#stage', (e) => getComputedStyle(e).cursor), 'none');
   await panel.mouse.up();
