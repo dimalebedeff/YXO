@@ -139,8 +139,7 @@ canvas { display: block; }
 .drops .glass { display: flex; padding: 4px; }
 .drop-play { --r: 38px; --tint: rgba(30, 22, 16, .27); flex: none; width: 76px; height: 76px; }
 .drop-tools { --r: 38px; --tint: rgba(30, 22, 16, .27); flex: 1; }
-.drop-pair { --r: 30px; --tint: rgba(30, 22, 16, .4); flex: none; width: 132px; }
-#drag { cursor: grab; }
+.drop-history { --r: 30px; --tint: rgba(30, 22, 16, .4); flex: none; width: 76px; }
 
 body[data-view="editor"] .drops { animation: rise .36s both cubic-bezier(.2, .8, .3, 1); }
 @keyframes rise { from { opacity: 0; translate: 0 8px; } }
@@ -150,9 +149,13 @@ body[data-view="editor"] .drops { animation: rise .36s both cubic-bezier(.2, .8,
 #history { --r: 38px; --tint: rgba(34, 25, 18, .74); position: absolute; z-index: 8; left: 10px; right: 10px; bottom: 10px; max-height: calc(100% - 20px); padding: 8px; overflow: hidden auto; scrollbar-width: none; backdrop-filter: blur(22px) saturate(1.7); }
 #history h2 { padding: 10px 14px 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 #history ul { list-style: none; }
-#history button { width: 100%; min-height: 44px; padding: 0 14px; gap: 10px; border-radius: 30px; font-weight: 400; }
+#history li { display: flex; align-items: center; }
+#history .open { flex: 1; min-height: 44px; padding: 0 14px; gap: 10px; border-radius: 30px; font-weight: 400; }
 #history button:hover { background: var(--hover); }
-#history svg { color: var(--amber); }
+#history .open svg { color: var(--amber); }
+#history .delete { flex: none; min-width: 40px; min-height: 40px; padding: 0 11px; border-radius: 20px; color: var(--muted); }
+#history .delete:hover { color: var(--text); }
+#history .delete.sure { color: var(--bg); background: #ff8a70; font-size: 13px; font-weight: 600; }
 #history .name { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 #history .time { color: var(--muted); font-variant-numeric: tabular-nums; }
 #history [aria-current="true"] { background: var(--press); font-weight: 600; }
@@ -163,7 +166,7 @@ body[data-view="editor"] .drops { animation: rise .36s both cubic-bezier(.2, .8,
   #length { font-size: 20px; }
   .tool { font-size: 10.5px; }
   .drop-play { width: 68px; height: 68px; }
-  .drop-pair { width: 108px; }
+  .drop-history { width: 68px; }
   .line { gap: 4px; }
   .save > :first-child { font-size: 15px; padding-left: 8px; }
 }

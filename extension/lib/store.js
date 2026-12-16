@@ -51,7 +51,7 @@ export const renameRecording = (id, title) => change('recordings', async (tx) =>
   if (old) store.put({ ...old, title });
 });
 
-const removeRecording = (id) => change(['recordings', 'chunks'], async (tx) => {
+export const removeRecording = (id) => change(['recordings', 'chunks'], async (tx) => {
   tx.objectStore('recordings').delete(id);
   tx.objectStore('chunks').delete(chunksOf(id));
 });

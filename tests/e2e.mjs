@@ -267,20 +267,18 @@ try {
   await click('#history-open');
   await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 3);
   assert.equal(await text('#history li .name'), 'Мой #1 луп');
-  await panel.evaluate(() => document.querySelectorAll('#history li button')[1].click());
+  await panel.evaluate(() => document.querySelectorAll('#history .open')[1].click());
   await openedTitle('Web Audio');
   await click('#play');
   console.log('история и переименование: ок');
 
   // Данные, которые уходят в систему при перетаскивании
-  for (const id of ['grab', 'drag']) {
-  const dragged = await panel.evaluate((id) => {
+  const dragged = await panel.evaluate(() => {
     const data = new DataTransfer();
-    document.getElementById(id).dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
+    document.getElementById('grab').dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
     return data.getData('DownloadURL');
-  }, id);
+  });
   assert.match(dragged, /^audio\/wav:([A-G]#? (major|minor) )?Web Audio [^:]+\.wav:blob:chrome-extension:/);
-  }
 
   // С помощником файл уходит ему целиком, а перетаскивание Chrome отменяется
   const passed = await panel.evaluate(async () => {
@@ -425,6 +423,33 @@ try {
   });
   assert.deepEqual(kept, { count: 10, first: 't11', chunks: 10 });
   console.log('десять последних: ок');
+
+  // Удаление в два клика. Открытая запись закрывается вместе с удалением
+  const rows = () => panel.$$eval('#history .name', (all) => all.map((e) => e.textContent));
+  await panel.reload();
+  await sleep(500);
+  await click('#ready-history');
+  await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 10);
+  await click('#history .delete');
+  assert.equal(await text('#history .delete'), 'Удалить?');
+  assert.equal((await rows()).length, 10, 'один клик ничего не удаляет');
+  await shot('history-delete');
+  await click('#history .delete');
+  await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 9);
+  assert.equal((await rows())[0], 't10');
+  await click('#history .open');
+  await openedTitle('t10');
+  await click('#history-open');
+  await panel.waitForFunction(() => !document.getElementById('history').hidden);
+  await click('#history .delete');
+  await click('#history .delete');
+  await ready('live');
+  const orphans = await panel.evaluate(async () => {
+    const db = await new Promise((r) => { const q = indexedDB.open('yxo'); q.onsuccess = () => r(q.result); });
+    return new Promise((r) => { const q = db.transaction('chunks').objectStore('chunks').count(); q.onsuccess = () => r(q.result); });
+  });
+  assert.equal(orphans, 8, 'звук удалён вместе с записью');
+  console.log('удаление записей: ок');
 
   // Иконка закрывает панель на уже разрешённой вкладке и открывает снова, а на новой вкладке только разрешает запись
   const isPanel = (t) => t.url().endsWith('/panel.html');
