@@ -12,6 +12,7 @@ const MIN_SECONDS = 0.01;
 const MIN_VIEW = 0.02; // с, самое сильное приближение
 const SEAM = 0.06; // с по каждую сторону стыка
 const LOUPE = 44; // сэмплов по каждую сторону реза
+const FLOOR_BLEED = 54; // px: запас под размытие, чтобы край отражения не темнел
 const MARGIN = 0.07; // поле за краями записи, доля ширины: там стоят ручки
 
 const $ = (id) => document.getElementById(id);
@@ -179,14 +180,15 @@ function paint() {
     ...small, rate, step: all, gain, start: 0, plain: true, selected: [Math.round(start / all), Math.round(end / all)],
   });
 
-  // Волна продолжается под стеклом отражением. Точная волна и линии реза остаются выше, стекло их не касается.
+  // Под стеклом волна отражается размытым светом: canvas намеренно крошечный, остальное размывает CSS.
   const floor = $('floor');
-  floor.style.height = `${$('editor').clientHeight - document.querySelector('.drops').offsetTop + 14}px`;
-  const under = fit(floor);
-  under.g.setTransform(1, 0, 0, -1, 0, under.height);
-  under.g.clearRect(0, 0, under.width, under.height);
-  under.g.drawImage($('wave'), 0, main.height / 2, main.width, main.height / 2, 0, 0, under.width, under.height);
-  under.g.setTransform(1, 0, 0, 1, 0, 0);
+  floor.style.height = `${$('editor').clientHeight - document.querySelector('.drops').offsetTop + FLOOR_BLEED}px`;
+  const g = floor.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.setTransform(1, 0, 0, -1, 0, floor.height);
+  g.clearRect(0, 0, floor.width, floor.height);
+  // Только плотная середина волны: тонкие пики после размытия пропадают
+  g.drawImage($('wave'), 0, main.height / 2, main.width, main.height * 0.16, 0, 0, floor.width, floor.height);
 
   if (options.loop) paintSeam();
   place();
@@ -295,11 +297,12 @@ stage.addEventListener('pointerdown', (event) => {
   if (event.target === $('grab') && !event.shiftKey) return;
   stage.setPointerCapture(event.pointerId);
   const edge = event.target.closest('[data-handle]')?.dataset.handle;
+  // Сначала drag: фокус уходит с прошлой ручки, и её blur не должен спрятать лупу
+  drag = { edge, x: event.clientX, from: toSample(eventX(event)), at: edge ? selection[edge] : 0, moved: false };
   if (edge) {
     held = edge;
     handles[edge].focus({ preventScroll: true, focusVisible: false });
   }
-  drag = { edge, x: event.clientX, from: toSample(eventX(event)), at: edge ? selection[edge] : 0, moved: false };
   repaint();
 });
 
@@ -464,28 +467,31 @@ function dropFile() {
 
 const rendered = () => render(take.channels, take.rate, selection.start, selection.end, options.normalize);
 
-const named = (blob, extension) => ({
-  url: URL.createObjectURL(blob),
-  name: fileName(take.recording.title, new Date(take.recording.createdAt), extension),
-  type: blob.type,
+const packed = (blob) => ({ blob, url: URL.createObjectURL(blob) });
+
+// Имя собирается в последний момент: темп и название меняются, а звук остаётся тем же
+const named = (file, extension) => ({
+  ...file,
+  name: fileName(take.recording.title, new Date(take.recording.createdAt), extension, music.info()),
 });
 
-/** WAV из выделения сразу, без ожидания: перетаскивание ждать не умеет. { url, name, type } */
+/** WAV из выделения сразу, без ожидания: перетаскивание ждать не умеет. { blob, url, name } */
 export function wav() {
   if (!ready) {
-    ready = named(toWav(rendered(), take.rate), 'wav');
+    ready = packed(toWav(rendered(), take.rate));
     files.wav = Promise.resolve(ready);
   }
-  return ready;
+  return named(ready, 'wav');
 }
 
-/** Файл в выбранном формате. */
+/** Файл в выбранном формате. Ждёт темп и тональность, они идут в имя. */
 export async function prepare() {
+  await music.settled();
   if (!options.mp3) return wav();
   const mine = files;
-  mine.mp3 ??= toMp3(rendered(), take.rate).then((blob) => named(blob, 'mp3'));
+  mine.mp3 ??= toMp3(rendered(), take.rate).then(packed);
   mine.mp3.catch(() => { delete mine.mp3; });
-  return mine.mp3;
+  return named(await mine.mp3, 'mp3');
 }
 
 /** Картинка под курсором: маленькая волна выделения. */
@@ -510,5 +516,4 @@ export function thumbnail() {
 
 export function renamed(title) {
   take.recording.title = title;
-  dropFile();
 }

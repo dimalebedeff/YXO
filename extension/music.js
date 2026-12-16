@@ -10,26 +10,49 @@ const worker = new Worker(new URL('./lib/music-worker.js', import.meta.url), { t
 let last = 0;
 let timer;
 let bpm = null;
+let key = null;
+let waiting = []; // кто ждёт конца расчёта
+let busy = false;
 
-function show(nextBpm, key) {
+function show(nextBpm, nextKey) {
   bpm = nextBpm;
+  key = nextKey;
   bpmButton.textContent = bpm ? `${bpm} BPM` : '';
   bpmButton.hidden = !bpm;
   keyLabel.textContent = key ?? '';
   keyLabel.hidden = !key;
 }
 
-worker.onmessage = ({ data }) => { if (data.id === last) show(data.bpm, data.key); };
+function finish() {
+  busy = false;
+  for (const resolve of waiting) resolve();
+  waiting = [];
+}
+
+worker.onmessage = ({ data }) => {
+  if (data.id !== last) return;
+  show(data.bpm, data.key);
+  finish();
+};
+worker.onerror = finish;
+
+/** То, что сейчас на экране: { bpm, key }, неизвестное null. */
+export const info = () => ({ bpm, key });
+
+/** Ждёт, пока досчитается последнее изменение. */
+export const settled = () => (busy ? new Promise((resolve) => { waiting.push(resolve); }) : Promise.resolve());
 
 export function clear() {
   clearTimeout(timer);
   last++;
   show(null, null);
+  finish();
 }
 
 export function analyse([left, right], rate, start, end) {
   clearTimeout(timer);
   const id = ++last;
+  busy = true;
   timer = setTimeout(() => {
     const length = Math.min(left.length, Math.max(SHORTEST * rate, Math.min(LONGEST * rate, end - start)));
     const from = Math.round(Math.max(0, Math.min(left.length - length, (start + end - length) / 2)));

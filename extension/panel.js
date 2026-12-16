@@ -1,4 +1,5 @@
 // Панель: состояние записи, переключение экранов, список записей, сохранение.
+import * as helper from './drag.js';
 import * as editor from './editor.js';
 import * as live from './live.js';
 import { refract } from './lib/glass.js';
@@ -228,15 +229,35 @@ $('save').addEventListener('click', async () => {
 });
 
 // Перетаскивание самой волны или кнопки «В DAW»: наружу уходит WAV
+const NEED_HELPER = 'Чтобы тянуть в DAW, один раз установи помощник: helper/install.ps1. В папку можно и без него.';
+
+/** Кнопку мыши могли отпустить до того, как помощник подхватил файл. Это не клик. */
+function ignoreClick() {
+  const swallow = (event) => event.stopImmediatePropagation();
+  addEventListener('click', swallow, true);
+  addEventListener('pointerdown', () => removeEventListener('click', swallow, true), { capture: true, once: true });
+}
+
+helper.onError((text) => note(`Не получилось перетащить: ${text}`));
+helper.connect();
 for (const id of ['grab', 'drag']) {
   $(id).addEventListener('dragstart', (event) => {
-    const { type, name, url } = editor.wav();
+    const file = editor.wav();
+    if (helper.available()) {
+      event.preventDefault();
+      ignoreClick();
+      helper.start(file).catch((error) => note(`Не получилось перетащить: ${error.message}`));
+      return;
+    }
     event.dataTransfer.effectAllowed = 'copy';
-    event.dataTransfer.setData('DownloadURL', `${type}:${name}:${url}`);
+    event.dataTransfer.setData('DownloadURL', `audio/wav:${file.name}:${file.url}`);
     event.dataTransfer.setDragImage(editor.thumbnail(), 20, 24);
   });
+  $(id).addEventListener('dragend', (event) => { if (event.dataTransfer.dropEffect === 'none') note(NEED_HELPER); });
+  $(id).addEventListener('pointerdown', helper.connect); // помощник могли только что установить
 }
-$('drag').addEventListener('click', () => note('Зажми кнопку или саму волну и перетащи в DAW или в папку'));
+$('drag').addEventListener('click', () =>
+  note(helper.available() ? 'Зажми кнопку или саму волну и перетащи в DAW или в папку' : NEED_HELPER));
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') hideHistory();

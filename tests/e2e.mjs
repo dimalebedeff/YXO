@@ -144,6 +144,18 @@ try {
       panel.on('pageerror', (e) => console.log('ошибка панели:', e.message));
       panel.on('console', (m) => { if (['error', 'warn'].includes(m.type())) console.log('консоль панели:', m.text()); });
       await panel.setViewport({ width: 400, height: 860, deviceScaleFactor: 2 });
+      // Настоящий помощник здесь не нужен: вместо него запись всего, что ему сказали
+      await panel.evaluateOnNewDocument(() => {
+        window.helper = { installed: false, said: [] };
+        chrome.runtime.connectNative = () => {
+          const event = () => ({ calls: [], addListener(f) { this.calls.push(f); } });
+          const port = { onMessage: event(), onDisconnect: event(), postMessage: (m) => window.helper.said.push(m) };
+          const { installed } = window.helper;
+          setTimeout(() => (installed ? port.onMessage : port.onDisconnect).calls.forEach((f) => f({ type: 'ready' })));
+          return port;
+        };
+      });
+      await panel.reload();
       await sleep(1000);
       assert.equal(await panel.$eval('#ready-history', (e) => e.offsetWidth), 0, 'список пуст, кнопка скрыта');
       await shot('ready');
@@ -215,6 +227,8 @@ try {
   const px = total / 0.86 / box.width; // по краям поля под ручки
   assert.ok(await drag(await handleX('end'), 60), 'лупа видна, пока тянешь');
   assert.ok(Math.abs((await seconds('#end')) - 1.75 - 60 * px) < 0.02 && (await seconds('#start')) === 0.5, 'ручка конца');
+  assert.ok(await drag(await handleX('start'), 10), 'лупа видна на второй ручке сразу после первой');
+  assert.ok(await drag(await handleX('end'), -10), 'и обратно');
   await panel.keyboard.down('Shift');
   await drag([box.x + 200, box.y + 60], -100); // новое выделение справа налево
   await panel.keyboard.up('Shift');
@@ -234,11 +248,11 @@ try {
   console.log('редактор: ок');
 
   // Переименование попадает в имя файла и в список
-  await type('#title', 'Мой луп');
-  assert.match(await save(), /Мой луп/);
+  await type('#title', 'Мой #1 луп');
+  assert.match(await save(), /Мой #1 луп/); // # бывает и в тональности
   await click('#history-open');
   await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 3);
-  assert.equal(await text('#history li .name'), 'Мой луп');
+  assert.equal(await text('#history li .name'), 'Мой #1 луп');
   await panel.evaluate(() => document.querySelectorAll('#history li button')[1].click());
   await openedTitle('Web Audio');
   await click('#play');
@@ -251,8 +265,29 @@ try {
     document.getElementById(id).dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
     return data.getData('DownloadURL');
   }, id);
-  assert.match(dragged, /^audio\/wav:Web Audio [^:]+\.wav:blob:chrome-extension:/);
+  assert.match(dragged, /^audio\/wav:([A-G]#? (major|minor) )?Web Audio [^:]+\.wav:blob:chrome-extension:/);
   }
+
+  // С помощником файл уходит ему целиком, а перетаскивание Chrome отменяется
+  const passed = await panel.evaluate(async () => {
+    window.helper.installed = true;
+    const wave = document.getElementById('grab');
+    wave.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await new Promise((r) => { setTimeout(r, 50); });
+    const event = new DragEvent('dragstart', { dataTransfer: new DataTransfer(), bubbles: true, cancelable: true });
+    wave.dispatchEvent(event);
+    const { said } = window.helper;
+    while (said.at(-1)?.type !== 'drag') await new Promise((r) => { setTimeout(r, 20); });
+    const bytes = said.filter((m) => m.type === 'data').map((m) => atob(m.data)).join('');
+    const { wav } = await import('/editor.js');
+    const same = bytes === Array.from(new Uint8Array(await wav().blob.arrayBuffer()), (b) => String.fromCharCode(b)).join('');
+    wave.click(); // кнопку отпустили раньше, чем помощник подхватил
+    return { first: said[0], cancelled: event.defaultPrevented, same, size: bytes.length, play: document.getElementById('play').textContent.trim() };
+  });
+  assert.ok(passed.first.type === 'file' && /Web Audio .+\.wav$/.test(passed.first.name) && passed.size > 1000);
+  assert.ok(passed.cancelled && passed.same && passed.play === 'Play', 'передача помощнику');
+  await panel.reload(); // дальше снова без помощника
+  console.log('передача помощнику: ок');
 
   // Вид на настоящем материале
   const beat = await browser.newPage();
@@ -264,6 +299,13 @@ try {
   await panel.waitForFunction(() => document.getElementById('bpm').textContent === '95 BPM');
   console.log('темп и тональность:', await text('#bpm'), await text('#key'));
   await shot('edit');
+
+  // Темп и тональность стоят в начале имени, даже если сохранить до конца расчёта
+  await click('#trim');
+  assert.ok((await save()).startsWith(join('yxo', `95 BPM ${await text('#key')} Бит для проверки волны`)), 'имя файла');
+  await click('#bpm');
+  assert.ok((await save()).includes('190 BPM'), 'темп сменили кликом');
+  await click('#bpm');
 
   // Настоящая мышь: захват волны начинает перетаскивание, выделение при этом не меняется
   const cdp = await panel.createCDPSession();

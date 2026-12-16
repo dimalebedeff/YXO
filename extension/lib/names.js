@@ -1,7 +1,7 @@
 const pad = (n) => String(n).padStart(2, '0');
 
-/** Имя файла из заголовка вкладки: без символов, которые не примут Windows и chrome.downloads. */
-export function fileName(title, date, ext) {
+/** Имя файла: темп и тональность, если известны, потом заголовок вкладки без символов, которые не примут Windows и chrome.downloads. */
+export function fileName(title, date, ext, { bpm, key } = {}) {
   const clean = (title ?? '')
     .replace(/^\(\d+\+?\)\s*/, '') // счётчик уведомлений вида «(3) »
     .replace(/[\\/:*?"<>|~%]/g, ' ')
@@ -10,7 +10,7 @@ export function fileName(title, date, ext) {
   const base = [...clean].slice(0, 70).join('').replace(/^[\s.]+|[\s.]+$/g, '') || 'Запись';
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join('-');
-  return `${base} ${day} ${time}.${ext}`;
+  return `${[bpm && `${bpm} BPM`, key, base, day, time].filter(Boolean).join(' ')}.${ext}`;
 }
 
 export function clock(seconds) {

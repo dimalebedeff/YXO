@@ -25,6 +25,8 @@ test('заголовок WAV', () => {
 test('имя файла', () => {
   const d = new Date(2026, 11, 16, 9, 5, 7);
   assert.equal(fileName('(3) AC/DC: "Live"?', d, 'wav'), 'AC DC Live 2026-12-16 09-05-07.wav');
+  assert.equal(fileName('Loop', d, 'wav', { bpm: 95, key: 'F# minor' }), '95 BPM F# minor Loop 2026-12-16 09-05-07.wav');
+  assert.equal(fileName('Loop', d, 'wav', { bpm: null, key: 'C major' }), 'C major Loop 2026-12-16 09-05-07.wav');
   assert.equal(fileName('...', d, 'wav'), 'Запись 2026-12-16 09-05-07.wav');
   assert.equal(fileName('a​b‮', d, 'mp3'), 'ab 2026-12-16 09-05-07.mp3');
 });
