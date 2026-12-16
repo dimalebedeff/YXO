@@ -1,0 +1,133 @@
+/* Общий стиль yxo: цвета, стекло, кнопки. Правила и смысл описаны в DESIGN.md. */
+:root {
+  color-scheme: dark;
+  --bg: #1a1410;
+  --text: #f4e6d0;
+  --text-glass: #fff8ea; /* текст на стекле */
+  --muted: #c9b393;
+  --amber: #ffa726;
+  --line: rgba(255, 236, 208, .28);
+  --hover: rgba(255, 240, 214, .16);
+  --press: rgba(255, 240, 214, .07);
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 14px/20px var(--font);
+}
+p, h2, ul { margin: 0; padding: 0; }
+svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+output { font-family: var(--font-display); font-variant-numeric: tabular-nums; }
+
+button, input { font: inherit; color: inherit; margin: 0; border: 0; background: none; }
+button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .16s, transform .12s;
+}
+button:active { transform: scale(.975); }
+button:disabled { cursor: default; opacity: .6; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Стекло. Преломление добавляет lib/glass.js, здесь размытие на случай, если оно не сработает. */
+.glass {
+  --r: 34px;
+  --tint: rgba(30, 22, 16, .16);
+  position: relative;
+  border-radius: var(--r);
+  background:
+    linear-gradient(180deg, rgba(255, 240, 214, .10), rgba(255, 240, 214, .02) 34%, rgba(255, 240, 214, .05)),
+    var(--tint);
+  backdrop-filter: blur(9px) saturate(1.6) brightness(.62);
+  box-shadow:
+    0 14px 30px -8px rgba(6, 3, 1, .6),
+    inset 0 0 0 .5px rgba(255, 240, 214, .2),
+    inset 0 8px 12px -9px rgba(255, 250, 240, .7),
+    inset 0 -14px 18px -11px rgba(255, 168, 64, .85);
+}
+/* Блик по кромке: белый сверху слева, янтарный снизу */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 1.75px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from 300deg at 50% 50%,
+    #fffdf6 0, rgba(255, 246, 230, .7) 40deg, rgba(255, 240, 214, .14) 84deg, rgba(255, 200, 120, .3) 120deg,
+    #ffb54a 168deg, #ffa726 196deg, rgba(255, 190, 100, .35) 236deg, rgba(255, 240, 214, .2) 310deg, #fffdf6 360deg);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.glass > * { position: relative; z-index: 1; }
+
+/* Кнопка внутри стекла: значок и подпись. Радиус меньше радиуса стекла на отступ. */
+.tool {
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 48px;
+  border-radius: calc(var(--r) - 4px);
+  font-size: 11.5px;
+  line-height: 14px;
+  color: var(--text-glass);
+  text-shadow: 0 1px 3px rgba(10, 6, 4, .55);
+}
+.tool:hover, .tool[aria-expanded="true"] { background: var(--hover); }
+.tool:active { background: var(--press); }
+.tool[aria-pressed="true"] {
+  background: var(--amber);
+  color: var(--bg);
+  text-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 240, .75), 0 4px 12px rgba(255, 150, 40, .3);
+}
+.tool[aria-pressed="true"]:hover { background: #ffb84d; }
+
+.round { flex: none; width: 44px; height: 44px; border-radius: 50%; color: var(--amber); }
+.round:hover { background: var(--hover); }
+
+/* Главное действие */
+.save {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding-right: 6px;
+  border-radius: 30px;
+  color: var(--bg);
+  background: linear-gradient(180deg, #ffb74a, var(--amber) 45%, #f89c18);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 250, 240, .85),
+    inset 0 -8px 12px -8px rgba(255, 226, 160, .7),
+    0 6px 16px rgba(255, 140, 30, .26);
+}
+.save > :first-child { flex: 1; min-height: 56px; padding-left: 14px; border-radius: inherit; font-size: 16px; }
+.save > :first-child:hover { background: rgba(255, 250, 240, .2); }
+.save > :last-child { min-height: 40px; padding: 0 11px; border-radius: 20px; font-size: 12px; background: rgba(60, 28, 0, .15); }
+.save > :last-child:hover { background: rgba(60, 28, 0, .24); }
+
+/* Лампа: единственный источник света. Цвет и размер меняет громкость. */
+.lamp {
+  border-radius: 50%;
+  background: var(--amber) radial-gradient(circle at 50% 38%, rgba(255, 240, 214, .55), rgba(255, 240, 214, 0) 46%, rgba(60, 20, 0, .34) 100%);
+  box-shadow: 0 0 34px rgba(255, 150, 40, .5);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; animation: none !important; }
+}

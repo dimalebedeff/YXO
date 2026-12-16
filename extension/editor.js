@@ -1,79 +1,115 @@
-// Редактор последней записи: волна, выделение, прослушивание ровно того, что уйдёт в файл.
-import { gainFor, overview, peakOf, range, render, trimSilence } from './lib/audio.js';
-import { encodePcm24, wavHeader } from './lib/wav.js';
+// Редактор: волна, точная обрезка, прослушивание и готовый файл. Позиции внутри в сэмплах.
+import { peakOf, render, trimSilence } from './lib/audio.js';
+import { toMp3, toWav } from './lib/export.js';
+import { fileName, parseTime, stamp } from './lib/names.js';
+import { shape } from './lib/shape.js';
+import { HOP } from './lib/spectrum.js';
+import { loadAudio } from './lib/store.js';
+import { colorOf, contourPeak, dimmed, drawWave, fill, fit } from './lib/waveform.js';
+
+const MIN_SECONDS = 0.01;
+const MIN_VIEW = 0.02; // с, самое сильное приближение
+const SEAM = 0.06; // с по каждую сторону стыка
+const LOUPE = 44; // сэмплов по каждую сторону реза
+const MARGIN = 0.07; // поле за краями записи, доля ширины: там стоят ручки
 
 const $ = (id) => document.getElementById(id);
-const canvas = $('wave');
-const g = canvas.getContext('2d');
-const HANDLE = 10; // px, зона захвата ручки
-const MIN_SECONDS = 0.01;
+const stage = $('stage');
+const handles = { start: document.querySelector('[data-handle=start]'), end: document.querySelector('[data-handle=end]') };
+const cuts = { start: document.querySelector('[data-cut=start]'), end: document.querySelector('[data-cut=end]') };
+const loupe = $('loupe');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-let recording = null;
-let channels = null;
-let rate = 0;
-let length = 0;
-let blocks = null;
-let selection = [0, 0];
-let view = [0, 0]; // видимая часть записи
-let gain = 1;
-let player = null; // { context, startedAt, offset, seconds }
-let frame = 0;
+let take = null; // { recording, channels, rate, length, wave, gain, realGain }
+let selection = { start: 0, end: 0 };
+let view = { from: 0, to: 0 };
+let held = ''; // какую границу сейчас двигают
+let player = null;
+let file = null; // готовый файл для текущих настроек
 
 const options = {
   loop: localStorage.loop === '1',
   normalize: localStorage.normalize === '1',
+  mp3: localStorage.mp3 === '1',
 };
 
-export async function load(next) {
+export const current = () => take?.recording;
+
+export async function load(recording) {
   stop();
-  const context = new OfflineAudioContext(2, 1, next.sampleRate);
-  const buffer = await context.decodeAudioData(await next.blob.arrayBuffer());
-  recording = next;
-  channels = [buffer.getChannelData(0), buffer.getChannelData(1)];
-  rate = buffer.sampleRate;
-  length = buffer.length;
-  blocks = overview(channels);
-  view = [0, length];
-  $('wave-title').textContent = next.title;
-  select(...trimSilence(channels, rate, 0, length));
+  const { channels, spectrum } = await loadAudio(recording);
+  const rate = recording.sampleRate;
+  const wave = shape(spectrum, rate);
+  const length = channels[0].length;
+  // Волна всегда во всю высоту: для точной обрезки тихая запись должна быть видна не хуже громкой
+  take = {
+    recording, channels, rate, length, wave,
+    gain: fill(contourPeak(wave)),
+    realGain: fill(peakOf(channels, 0, length)),
+  };
+  $('title').value = recording.title;
+  const [start, end] = trimSilence(channels, rate, 0, take.length);
+  select(start, end);
+  const margin = (end - start) * MARGIN;
+  look(start - margin, end + margin);
 }
 
-/** Готовый WAV выделения. */
-export function exportWav() {
-  const pcm = encodePcm24(...render(channels, rate, ...selection, options.normalize));
-  return { recording, blob: new Blob([wavHeader(pcm.length, rate), pcm], { type: 'audio/wav' }) };
+// --- Выделение и вид ---
+
+function setSelection(start, end) {
+  const min = Math.min(take.length, Math.ceil(take.rate * MIN_SECONDS));
+  start = clamp(Math.round(start), 0, take.length - min);
+  end = clamp(Math.round(end), start + min, take.length);
+  selection = { start, end };
+  repaint();
 }
 
-// --- Выделение ---
-
-const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-const minLength = () => Math.min(length, Math.ceil(rate * MIN_SECONDS));
-
-function setSelection(from, to) {
-  from = clamp(Math.round(from), 0, length - minLength());
-  to = clamp(Math.round(to), from + minLength(), length);
-  selection = [from, to];
-  $('from').value = (from / rate).toFixed(3);
-  $('to').value = (to / rate).toFixed(3);
-  $('from').max = $('to').max = (length / rate).toFixed(3);
-  $('selected').textContent = `${((to - from) / rate).toLocaleString('ru', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} с`;
-  draw();
+/** Двигает одну границу, вторая стоит на месте. */
+function moveEdge(edge, at) {
+  const min = Math.ceil(take.rate * MIN_SECONDS);
+  if (edge === 'start') setSelection(Math.min(at, selection.end - min), selection.end);
+  else setSelection(selection.start, Math.max(at, selection.start + min));
 }
 
-/** Окончательное изменение: пересчитать громкость и, если звук играет, начать заново с новым куском. */
-function select(from, to) {
-  setSelection(from, to);
-  gain = gainFor(peakOf(channels, ...selection), options.normalize);
-  draw();
+/** Окончательное изменение: старый файл не годится, а если звук играет, он начинается заново с новым куском. */
+function commit() {
+  dropFile();
+  repaint();
   if (player) play();
 }
 
-// --- Прослушивание ---
+function select(start, end) {
+  setSelection(start, end);
+  commit();
+}
 
-function play(offset = 0) {
+const widest = () => Math.max(take.rate * MIN_VIEW, take.length / (1 - 2 * MARGIN));
+
+function look(from, to) {
+  const span = clamp(to - from, take.rate * MIN_VIEW, widest());
+  const margin = span * MARGIN;
+  from = clamp(from, -margin, Math.max(-margin, take.length + margin - span));
+  view = { from, to: from + span };
+  repaint();
+}
+
+function zoom(factor, around = (view.from + view.to) / 2) {
+  const span = clamp((view.to - view.from) * factor, take.rate * MIN_VIEW, widest());
+  const from = around - ((around - view.from) / (view.to - view.from)) * span;
+  look(from, from + span);
+}
+
+const toX = (sample) => ((sample - view.from) / (view.to - view.from)) * stage.clientWidth;
+const toSample = (x) => view.from + (x / stage.clientWidth) * (view.to - view.from);
+const eventX = (event) => event.clientX - stage.getBoundingClientRect().left;
+
+// --- Прослушивание: играет ровно то, что уйдёт в файл ---
+
+export function play(offset = 0) {
   stop();
+  const { rate, channels } = take;
   const context = new AudioContext({ sampleRate: rate });
-  const data = render(channels, rate, ...selection, options.normalize);
+  const data = render(channels, rate, selection.start, selection.end, options.normalize);
   const buffer = context.createBuffer(2, data[0].length, rate);
   data.forEach((channel, i) => buffer.copyToChannel(channel, i));
   const source = context.createBufferSource();
@@ -81,153 +117,362 @@ function play(offset = 0) {
   source.loop = options.loop;
   source.connect(context.destination);
   source.start(0, offset);
-  const current = { context, offset, seconds: buffer.duration, startedAt: context.currentTime };
-  source.onended = () => { if (player === current) stop(); };
-  player = current;
-  $('play').textContent = 'Пауза';
-  tick();
+  const mine = { context, offset, seconds: buffer.duration, startedAt: context.currentTime };
+  source.onended = () => { if (player === mine) stop(); };
+  player = mine;
+  showPlaying(true);
+  requestAnimationFrame(followPlayhead);
 }
 
 export function stop() {
-  cancelAnimationFrame(frame);
   player?.context.close();
   player = null;
-  $('play').textContent = 'Слушать';
-  if (channels) draw();
+  showPlaying(false);
 }
 
-function tick() {
-  draw();
-  frame = requestAnimationFrame(tick);
+function showPlaying(on) {
+  $('play').querySelector('span').textContent = on ? 'Stop' : 'Play';
+  $('play').querySelector('use').setAttribute('href', on ? '#i-stop' : '#i-play');
+  $('playhead').hidden = !on;
 }
 
-function playhead() {
-  if (!player) return null;
+function followPlayhead() {
+  if (!player) return;
   const t = player.offset + player.context.currentTime - player.startedAt;
-  return selection[0] + (options.loop ? t % player.seconds : Math.min(t, player.seconds)) * rate;
+  const inside = options.loop ? t % player.seconds : Math.min(t, player.seconds);
+  const x = toX(selection.start + inside * take.rate);
+  $('playhead').style.translate = `${x}px`;
+  $('playhead').style.opacity = x < 0 || x > stage.clientWidth ? 0 : 1;
+  requestAnimationFrame(followPlayhead);
 }
 
 // --- Рисование ---
 
-const toX = (sample) => ((sample - view[0]) / (view[1] - view[0])) * canvas.clientWidth;
-const toSample = (x) => view[0] + (x / canvas.clientWidth) * (view[1] - view[0]);
-
-function draw() {
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (!channels || !width) return;
-  const scale = devicePixelRatio;
-  if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-  }
-  g.setTransform(scale, 0, 0, scale, 0, 0);
-  g.clearRect(0, 0, width, height);
-
-  const [x0, x1] = selection.map(toX);
-  g.fillStyle = 'rgba(255, 167, 38, .14)';
-  g.fillRect(x0, 0, x1 - x0, height);
-
-  const middle = height / 2;
-  const half = middle - 6;
-  for (let x = 0; x < width; x++) {
-    const inside = x >= x0 && x <= x1;
-    const k = inside ? gain : 1;
-    const [lo, hi] = range(channels, blocks, toSample(x), toSample(x + 1)).map((v) => clamp(v * k, -1, 1));
-    g.fillStyle = inside ? '#ffa726' : '#8a7560';
-    g.fillRect(x, middle - hi * half, 1, Math.max(1, (hi - lo) * half));
-  }
-
-  g.fillStyle = '#f4e6d0';
-  for (const x of [x0, x1]) {
-    g.fillRect(x - 1, 0, 2, height);
-    g.fillRect(x - 4, middle - 12, 8, 24);
-  }
-  const head = playhead();
-  if (head !== null) g.fillRect(toX(head), 0, 1, height);
+let scheduled = false;
+function repaint() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() => {
+    scheduled = false;
+    if (take && stage.clientWidth) paint();
+  });
 }
-new ResizeObserver(draw).observe(canvas);
 
-// --- Мышь ---
+function paint() {
+  const { wave, rate, length, channels, gain, realGain } = take;
+  const { start, end } = selection;
+
+  const main = fit($('wave'));
+  const step = (view.to - view.from) / main.width;
+  const column = (sample) => Math.round((sample - view.from) / step);
+  drawWave(main.g, wave, {
+    ...main, rate, step, gain, realGain, channels, start: view.from, selected: [column(start), column(end)],
+  });
+
+  const small = fit($('overview-wave'));
+  const all = length / small.width;
+  drawWave(small.g, wave, {
+    ...small, rate, step: all, gain, start: 0, plain: true, selected: [Math.round(start / all), Math.round(end / all)],
+  });
+
+  // Волна продолжается под стеклом отражением. Точная волна и линии реза остаются выше, стекло их не касается.
+  const floor = $('floor');
+  floor.style.height = `${$('editor').clientHeight - document.querySelector('.drops').offsetTop + 14}px`;
+  const under = fit(floor);
+  under.g.setTransform(1, 0, 0, -1, 0, under.height);
+  under.g.clearRect(0, 0, under.width, under.height);
+  under.g.drawImage($('wave'), 0, main.height / 2, main.width, main.height / 2, 0, 0, under.width, under.height);
+  under.g.setTransform(1, 0, 0, 1, 0, 0);
+
+  if (options.loop) paintSeam();
+  place();
+  paintLoupe();
+}
+
+/** Конец и начало лупа рядом, как они прозвучат. */
+function paintSeam() {
+  const { g, width, height, scale } = fit($('seam').querySelector('canvas'));
+  if (!width) return;
+  const half = Math.floor(width / 2);
+  const { rate, gain, realGain, channels } = take;
+  const step = (SEAM * rate) / half;
+  const same = { height, scale, rate, step, gain, realGain, channels, plain: true };
+  drawWave(g, take.wave, { ...same, width: half, start: selection.end - half * step });
+  drawWave(g, take.wave, { ...same, x: half, width: width - half, start: selection.start });
+  g.fillStyle = '#fff3de';
+  g.fillRect(half, 0, 1, height);
+}
+
+function place() {
+  const width = stage.clientWidth;
+  const { rate, length } = take;
+  for (const edge of ['start', 'end']) {
+    const x = Math.round(toX(selection[edge]) * devicePixelRatio) / devicePixelRatio;
+    const outside = x < -0.5 || x > width + 0.5;
+    cuts[edge].style.translate = `${clamp(x, 0, width - 1)}px`;
+    cuts[edge].style.opacity = outside ? 0 : 1;
+    handles[edge].style.translate = `${edge === 'start' ? clamp(x, 24, width) : clamp(x, 0, width - 24)}px`;
+    handles[edge].style.opacity = outside ? 0.55 : 1;
+    if (document.activeElement !== $(edge)) $(edge).value = stamp(selection[edge] / rate);
+  }
+  const left = clamp(toX(selection.start), 0, width);
+  $('ground').style.left = `${left}px`;
+  $('ground').style.width = `${clamp(toX(selection.end), 0, width) - left}px`;
+  $('length').textContent = `${((selection.end - selection.start) / rate).toFixed(3)} с`;
+  const from = clamp(view.from / length, 0, 1);
+  $('window').style.left = `${from * 100}%`;
+  $('window').style.width = `${(clamp(view.to / length, 0, 1) - from) * 100}%`;
+}
+
+/** Лупа у места реза: каждая точка это сэмпл. */
+function paintLoupe() {
+  loupe.hidden = !held;
+  if (!held) return;
+  const { g, width, height, scale } = fit(loupe.querySelector('canvas'));
+  const { channels: [data], wave } = take;
+  const cut = selection[held];
+  const step = width / (LOUPE * 2);
+  const middle = height * 0.42;
+  let peak = 0.02;
+  for (let i = cut - LOUPE; i <= cut + LOUPE; i++) peak = Math.max(peak, Math.abs(data[i] ?? 0));
+  const y = (i) => middle - ((data[i] ?? 0) / peak) * height * 0.3;
+
+  g.clearRect(0, 0, width, height);
+  g.fillStyle = 'rgba(255, 236, 208, .2)';
+  g.fillRect(0, middle, width, 1);
+  g.fillStyle = 'rgba(255, 236, 208, .09)';
+  g.fillRect(held === 'start' ? width / 2 : 0, 0, width / 2, height);
+  g.lineWidth = 2 * scale;
+  g.lineCap = 'round';
+  for (let i = cut - LOUPE; i < cut + LOUPE; i++) {
+    const x = (i - cut + LOUPE) * step;
+    const color = colorOf(wave.tone[clamp(Math.floor(i / HOP), 0, wave.hops - 1)]);
+    const kept = held === 'start' ? i >= cut : i < cut;
+    g.strokeStyle = g.fillStyle = `rgb(${(kept ? color : dimmed(color)).map(Math.round).join()})`;
+    g.globalAlpha = 0.34;
+    g.beginPath();
+    g.moveTo(x, middle);
+    g.lineTo(x, y(i));
+    g.lineTo(x + step, y(i + 1));
+    g.lineTo(x + step, middle);
+    g.fill();
+    g.globalAlpha = 1;
+    g.beginPath();
+    g.moveTo(x, y(i));
+    g.lineTo(x + step, y(i + 1));
+    g.stroke();
+  }
+  g.fillStyle = '#fff3de';
+  g.fillRect(Math.round(width / 2), 0, 1, height * 0.78);
+  loupe.querySelector('span').textContent = stamp(cut / take.rate);
+
+  // Встаёт там, где дальше всего от обеих линий реза
+  const size = loupe.offsetWidth;
+  const right = stage.clientWidth - size - 14;
+  const lines = [toX(selection.start), toX(selection.end)];
+  const gap = (x) => Math.min(...lines.map((line) => Math.max(x - line, line - x - size)));
+  const spots = [14, right, (lines[0] + lines[1] - size) / 2, lines[0] - size - 20, lines[1] + 20].map((x) => clamp(x, 14, right));
+  loupe.style.left = `${spots.reduce((a, b) => (gap(b) > gap(a) + 1 ? b : a))}px`;
+}
+
+const observer = new ResizeObserver(repaint);
+for (const node of [stage, document.querySelector('.drops')]) observer.observe(node);
+
+// --- Мышь и клавиатура ---
 
 let drag = null;
 
-function hit(x) {
-  const [a, b] = selection.map((s) => Math.abs(toX(s) - x));
-  if (Math.min(a, b) > HANDLE) return null;
-  if (a === b) return x < toX(selection[0]) ? 'from' : 'to';
-  return a < b ? 'from' : 'to';
+stage.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !take) return;
+  stage.setPointerCapture(event.pointerId);
+  const edge = event.target.closest('[data-handle]')?.dataset.handle;
+  if (edge) {
+    held = edge;
+    handles[edge].focus({ preventScroll: true, focusVisible: false });
+  }
+  drag = { edge, x: event.clientX, from: toSample(eventX(event)), at: edge ? selection[edge] : 0, moved: false };
+  repaint();
+});
+
+stage.addEventListener('pointermove', (event) => {
+  if (!drag) return;
+  const dx = event.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) < 3) return;
+  drag.moved = true;
+  if (drag.edge) {
+    // С Shift в 10 раз точнее
+    drag.x = event.clientX;
+    drag.at += (dx / stage.clientWidth) * (view.to - view.from) * (event.shiftKey ? 0.1 : 1);
+    moveEdge(drag.edge, drag.at);
+  } else {
+    const at = toSample(clamp(eventX(event), 0, stage.clientWidth));
+    setSelection(Math.min(drag.from, at), Math.max(drag.from, at));
+  }
+});
+
+stage.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const { moved, edge, from } = drag;
+  drag = null;
+  held = '';
+  if (moved) commit();
+  else if (!edge && from >= selection.start && from < selection.end) play((from - selection.start) / take.rate);
+  repaint();
+});
+stage.addEventListener('pointercancel', () => {
+  drag = null;
+  held = '';
+  repaint();
+});
+stage.addEventListener('dblclick', (event) => {
+  if (event.target.closest('[data-handle]')) return;
+  stop();
+  select(0, take.length);
+  look(-take.length, take.length * 2); // вся запись с полями
+});
+stage.addEventListener('wheel', (event) => {
+  event.preventDefault();
+  if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+    const shift = ((event.deltaX || event.deltaY) / 1000) * (view.to - view.from);
+    look(view.from + shift, view.to + shift);
+  } else {
+    zoom(Math.exp(event.deltaY * 0.0015), toSample(eventX(event)));
+  }
+}, { passive: false });
+
+const ARROWS = { ArrowLeft: -1, ArrowRight: 1 };
+for (const [edge, handle] of Object.entries(handles)) {
+  handle.addEventListener('keydown', (event) => {
+    const direction = ARROWS[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    held = edge;
+    moveEdge(edge, selection[edge] + direction * take.rate * (event.shiftKey ? 0.01 : 0.001));
+    commit();
+  });
+  handle.addEventListener('blur', () => {
+    if (drag) return;
+    held = '';
+    repaint();
+  });
 }
 
-canvas.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || !channels) return;
-  canvas.setPointerCapture(event.pointerId);
-  drag = { handle: hit(event.offsetX), x: event.offsetX, anchor: toSample(event.offsetX), moved: false };
-});
+for (const edge of ['start', 'end']) {
+  const input = $(edge);
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('keydown', (event) => { if (event.key === 'Enter') input.blur(); });
+  input.addEventListener('change', () => {
+    const seconds = parseTime(input.value);
+    if (seconds !== null) moveEdge(edge, seconds * take.rate);
+    commit();
+    input.value = stamp(selection[edge] / take.rate);
+  });
+}
 
-canvas.addEventListener('pointermove', (event) => {
-  const x = clamp(event.offsetX, 0, canvas.clientWidth);
-  if (!drag) {
-    canvas.style.cursor = channels && hit(x) ? 'ew-resize' : 'text';
-    return;
-  }
-  if (!drag.moved && Math.abs(x - drag.x) < 3) return;
-  drag.moved = true;
-  const at = toSample(x);
-  if (drag.handle === 'from') setSelection(Math.min(at, selection[1] - minLength()), selection[1]);
-  else if (drag.handle === 'to') setSelection(selection[0], at);
-  else setSelection(Math.min(drag.anchor, at), Math.max(drag.anchor, at));
+const overview = $('overview');
+let grab = null;
+const overviewSample = (event) => {
+  const box = overview.getBoundingClientRect();
+  return ((event.clientX - box.left) / box.width) * take.length;
+};
+overview.addEventListener('pointerdown', (event) => {
+  overview.setPointerCapture(event.pointerId);
+  const at = overviewSample(event);
+  const near = (12 / overview.clientWidth) * take.length;
+  if (Math.abs(at - view.from) < near) grab = { edge: 'from' };
+  else if (Math.abs(at - view.to) < near) grab = { edge: 'to' };
+  else grab = { offset: at > view.from && at < view.to ? at - view.from : (view.to - view.from) / 2 };
+  dragWindow(event);
 });
-
-canvas.addEventListener('pointerup', () => {
-  if (!drag) return;
-  const { moved, anchor } = drag;
-  drag = null;
-  if (moved) select(...selection);
-  else if (anchor >= selection[0] && anchor < selection[1]) play((anchor - selection[0]) / rate);
-});
-canvas.addEventListener('pointercancel', () => { drag = null; });
-canvas.addEventListener('dblclick', () => { stop(); select(0, length); });
-
-canvas.addEventListener('wheel', (event) => {
-  if (!channels) return;
+function dragWindow(event) {
+  if (!grab) return;
+  const at = overviewSample(event);
+  const min = take.rate * MIN_VIEW;
+  if (grab.edge === 'from') look(Math.min(at, view.to - min), view.to);
+  else if (grab.edge === 'to') look(view.from, Math.max(at, view.from + min));
+  else look(at - grab.offset, at - grab.offset + view.to - view.from);
+}
+overview.addEventListener('pointermove', dragWindow);
+for (const type of ['pointerup', 'pointercancel']) overview.addEventListener(type, () => { grab = null; });
+overview.addEventListener('keydown', (event) => {
+  const span = view.to - view.from;
+  if (ARROWS[event.key]) look(view.from + ARROWS[event.key] * span * 0.1, view.to + ARROWS[event.key] * span * 0.1);
+  else if (event.key === 'ArrowUp') zoom(0.7);
+  else if (event.key === 'ArrowDown') zoom(1 / 0.7);
+  else return;
   event.preventDefault();
-  let span = view[1] - view[0];
-  let from = view[0];
-  if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-    from += ((event.deltaX || event.deltaY) / canvas.clientWidth) * span;
-  } else {
-    const at = toSample(event.offsetX);
-    span = clamp(span * 1.002 ** event.deltaY, Math.min(length, 200), length);
-    from = at - (event.offsetX / canvas.clientWidth) * span;
-  }
-  from = clamp(from, 0, length - span);
-  view = [from, from + span];
-  draw();
-}, { passive: false });
+});
 
 // --- Кнопки ---
 
-function toggle(id, name, apply) {
-  const show = () => $(id).setAttribute('aria-pressed', options[name]);
+function toggle(name, apply) {
+  const show = () => $(name).setAttribute('aria-pressed', options[name]);
   show();
-  $(id).addEventListener('click', () => {
+  $(name).addEventListener('click', () => {
     options[name] = !options[name];
     localStorage[name] = options[name] ? '1' : '0';
     show();
     apply();
   });
 }
-toggle('loop', 'loop', () => { if (player) play(); });
-toggle('normalize', 'normalize', () => { if (channels) select(...selection); });
+$('seam').hidden = !options.loop;
+toggle('loop', () => {
+  $('seam').hidden = !options.loop;
+  repaint();
+  if (player) play();
+});
+toggle('normalize', commit);
 
 $('play').addEventListener('click', () => (player ? stop() : play()));
-$('trim').addEventListener('click', () => select(...trimSilence(channels, rate, ...selection)));
-$('from').addEventListener('change', () => select(Math.min($('from').value * rate, selection[1] - minLength()), selection[1]));
-$('to').addEventListener('change', () => select(selection[0], $('to').value * rate));
 
-document.addEventListener('keydown', (event) => {
-  if (event.code !== 'Space' || event.target.closest('button, input') || $('editor').hidden) return;
-  event.preventDefault();
-  $('play').click();
+/** Возвращает, сколько секунд тишины срезано. */
+export function trim() {
+  const before = selection.end - selection.start;
+  select(...trimSilence(take.channels, take.rate, selection.start, selection.end));
+  return (before - (selection.end - selection.start)) / take.rate;
+}
+
+const showFormat = () => { $('format').textContent = options.mp3 ? 'MP3' : 'WAV'; };
+showFormat();
+$('format').addEventListener('click', () => {
+  options.mp3 = !options.mp3;
+  localStorage.mp3 = options.mp3 ? '1' : '0';
+  showFormat();
+  dropFile();
 });
+
+// --- Готовый файл ---
+
+function dropFile() {
+  // Сохранение или перетаскивание прошлого файла могло ещё не закончиться
+  const old = file;
+  if (old) old.done.then(({ url }) => setTimeout(() => URL.revokeObjectURL(url), 60000), () => {});
+  file = null;
+}
+
+/** Собирает файл из выделения. { done: Promise, ready: { url, name, type } или null }. */
+export function prepare() {
+  if (file) return file;
+  const { recording, channels, rate } = take;
+  const data = render(channels, rate, selection.start, selection.end, options.normalize);
+  const finish = (blob, extension) => ({
+    url: URL.createObjectURL(blob),
+    name: fileName(recording.title, new Date(recording.createdAt), extension),
+    type: blob.type,
+  });
+  if (!options.mp3) {
+    const ready = finish(toWav(data, rate), 'wav');
+    file = { ready, done: Promise.resolve(ready) };
+    return file;
+  }
+  const mine = { ready: null, done: null };
+  mine.done = toMp3(data, rate).then((blob) => (mine.ready = finish(blob, 'mp3')));
+  mine.done.catch(() => { if (file === mine) file = null; });
+  file = mine;
+  return file;
+}
+
+export function renamed(title) {
+  take.recording.title = title;
+  dropFile();
+}

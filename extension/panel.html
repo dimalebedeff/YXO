@@ -3,41 +3,102 @@
 <head>
   <meta charset="utf-8">
   <title>yxo</title>
+  <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="panel.css">
   <script type="module" src="panel.js"></script>
 </head>
-<body>
-  <header>
-    <h1>yxo</h1>
-    <output id="clock">00:00.0</output>
-  </header>
+<body data-view="live">
+  <svg width="0" height="0" hidden>
+    <symbol id="i-play" viewBox="0 0 18 18"><path d="M5.5 3.6v10.8L14.2 9z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 18 18"><path d="M6 4v10M12 4v10" stroke-width="3"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 18 18"><path d="M4 8V7a2.6 2.6 0 0 1 2.6-2.6H14M11.6 2 14 4.4l-2.4 2.4M14 10v1a2.6 2.6 0 0 1-2.6 2.6H4M6.4 16 4 13.6l2.4-2.4"/></symbol>
+    <symbol id="i-trim" viewBox="0 0 18 18"><path d="M2 9h2M14 9h2M6.5 4v10M11.5 4v10M9 7v4"/></symbol>
+    <symbol id="i-normalize" viewBox="0 0 18 18"><path d="M3 3h12M3 15h12M9 5.4v7.2M7 7.2l2-2 2 2M7 10.8l2 2 2-2"/></symbol>
+    <symbol id="i-drag" viewBox="0 0 18 18"><path d="M9 2.5v8M5.8 7.6 9 10.8l3.2-3.2M3 11.5v2A1.5 1.5 0 0 0 4.5 15h9a1.5 1.5 0 0 0 1.5-1.5v-2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.6"/><path d="M9 5.2V9l2.6 1.7"/></symbol>
+    <symbol id="i-record" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.4"/><circle cx="9" cy="9" r="3" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-dot" viewBox="0 0 18 18"><circle cx="9" cy="9" r="5.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 18 18"><rect x="4" y="4" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></symbol>
+  </svg>
 
-  <section class="source" aria-live="polite">
-    <p id="source-label" class="label">Вкладка</p>
-    <p id="source"></p>
-  </section>
-
-  <canvas id="scope" aria-hidden="true"></canvas>
-
-  <button id="record" type="button">Старт</button>
   <p id="note" role="status"></p>
 
-  <section id="editor" hidden>
-    <p class="label">Последняя запись</p>
-    <p id="wave-title"></p>
-    <canvas id="wave" title="Тяни, чтобы выделить. Колесо: масштаб, Shift и колесо: сдвиг, двойной клик: выделить всё"></canvas>
-    <div class="range">
-      <label>Начало, с <input id="from" type="number" min="0" step="0.001"></label>
-      <label>Конец, с <input id="to" type="number" min="0" step="0.001"></label>
-      <p><span class="label">Длина</span><br><output id="selected"></output></p>
+  <main id="live">
+    <canvas id="live-wave" aria-hidden="true"></canvas>
+    <div class="glow"></div>
+    <p id="source" class="title"></p>
+    <div class="glass drop-record" data-lens='{"shift":58,"rim":54,"zoom":0.12,"curve":"0 .27 .54 .8 1","tone":"saturate(1.5)"}'>
+      <div id="lamp" class="lamp"></div>
+      <button id="record" type="button"><svg aria-hidden="true"><use href="#i-dot"/></svg><span>Старт</span></button>
     </div>
-    <div class="tools">
-      <button id="play" type="button">Слушать</button>
-      <button id="loop" type="button" aria-pressed="false">Луп</button>
-      <button id="trim" type="button">Срезать тишину</button>
-      <button id="normalize" type="button" aria-pressed="false">Нормализация</button>
+    <div class="glass drop-clock empty" data-lens='{"shift":18,"rim":18,"blur":4}'>
+      <output id="clock">00:00.0</output>
+      <button id="ready-history" type="button" class="tool-wide"><svg aria-hidden="true"><use href="#i-clock"/></svg>Записи</button>
     </div>
-    <button id="save" type="button">Сохранить WAV</button>
+  </main>
+
+  <main id="editor">
+    <canvas id="floor" aria-hidden="true"></canvas>
+    <div class="glow"></div>
+    <header>
+      <input id="title" type="text" class="title" aria-label="Название записи" title="Нажми, чтобы переименовать" autocomplete="off" spellcheck="false">
+      <button id="again" type="button" class="round" aria-label="Новая запись" title="Новая запись"><svg aria-hidden="true"><use href="#i-record"/></svg></button>
+    </header>
+
+    <div id="overview" tabindex="0" role="group" aria-label="Вся запись. Стрелки двигают окно, вверх и вниз меняют масштаб">
+      <canvas id="overview-wave" aria-hidden="true"></canvas>
+      <div id="window"></div>
+    </div>
+
+    <div id="stage">
+      <div id="ground"></div>
+      <canvas id="wave" role="img" aria-label="Волна записи, цвет показывает частоту"></canvas>
+      <i class="cut" data-cut="start"></i>
+      <i class="cut" data-cut="end"></i>
+      <i id="playhead" hidden></i>
+      <button type="button" class="handle start" data-handle="start" aria-label="Start, стрелки двигают на 1 мс"><i></i></button>
+      <button type="button" class="handle end" data-handle="end" aria-label="End, стрелки двигают на 1 мс"><i></i></button>
+      <div id="loupe" class="glass" hidden><canvas aria-hidden="true"></canvas><span></span></div>
+    </div>
+
+    <div class="times">
+      <label>Start<input id="start" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+      <output id="length"></output>
+      <label>End<input id="end" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+    </div>
+
+    <div id="seam" class="glass" hidden>
+      <canvas role="img" aria-label="Loop point: конец и начало лупа рядом"></canvas>
+      <span>loop point</span>
+    </div>
+
+    <div class="drops">
+      <div class="line">
+        <div class="glass drop-play" data-lens='{"shift":30,"rim":28,"zoom":0.1}'>
+          <button id="play" type="button" class="tool"><svg aria-hidden="true"><use href="#i-play"/></svg><span>Play</span></button>
+        </div>
+        <div class="glass drop-tools" data-lens="{}">
+          <button id="loop" type="button" class="tool" aria-pressed="false"><svg aria-hidden="true"><use href="#i-loop"/></svg>Loop</button>
+          <button id="trim" type="button" class="tool" title="Срезать тишину по краям"><svg aria-hidden="true"><use href="#i-trim"/></svg>Trim</button>
+          <button id="normalize" type="button" class="tool" aria-pressed="false" title="Поднять громкость до −0,3 дБ"><svg aria-hidden="true"><use href="#i-normalize"/></svg>Normalize</button>
+        </div>
+      </div>
+      <div class="line">
+        <div class="glass drop-pair" data-lens='{"shift":22,"rim":20}'>
+          <button id="drag" type="button" class="tool" draggable="true" title="Зажми и перетащи в DAW или в папку"><svg aria-hidden="true"><use href="#i-drag"/></svg>В DAW</button>
+          <button id="history-open" type="button" class="tool" aria-expanded="false"><svg aria-hidden="true"><use href="#i-clock"/></svg>Записи</button>
+        </div>
+        <div class="save">
+          <button id="save" type="button">Сохранить</button>
+          <button id="format" type="button" title="Сменить формат">WAV</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <section id="history" class="glass" hidden aria-label="Последние записи">
+    <h2>Последние записи</h2>
+    <ul></ul>
   </section>
 </body>
 </html>

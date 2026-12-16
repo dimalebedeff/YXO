@@ -1,6 +1,6 @@
 // Запись живёт здесь, а не в панели: панель можно закрыть, и ни запись, ни звук вкладки не прервутся.
-import { encodeFloat32, wavHeader } from './lib/wav.js';
-import { addRecording } from './lib/store.js';
+import { createAnalyser } from './lib/spectrum.js';
+import { addChunk, createRecording, finishRecording, join } from './lib/store.js';
 
 const MAX_SECONDS = 30 * 60;
 const events = new BroadcastChannel('yxo');
@@ -32,6 +32,8 @@ async function start({ streamId, title }) {
     context = new AudioContext({ sampleRate: track.getSettings().sampleRate ?? 48000 });
     await context.audioWorklet.addModule('recorder-worklet.js');
     await context.resume();
+    const { sampleRate } = context;
+    const id = await createRecording({ title, createdAt: Date.now(), sampleRate });
 
     const source = context.createMediaStreamSource(stream);
     const recorder = new AudioWorkletNode(context, 'yxo-recorder', {
@@ -39,7 +41,16 @@ async function start({ streamId, title }) {
       channelCount: 2,
       channelCountMode: 'explicit',
     });
-    const current = { title, stream, context, recorder, sampleRate: context.sampleRate, frames: 0, parts: [], bytes: 0 };
+    const current = {
+      id, title, stream, context, recorder, sampleRate,
+      analyse: createAnalyser(sampleRate),
+      frames: 0,
+      pending: { pcm: [], spectrum: [], frames: 0 },
+      chunks: 0,
+      savedFrames: 0,
+      saving: Promise.resolve(),
+      failed: null,
+    };
     recorder.port.onmessage = ({ data }) => {
       if (data.type === 'chunk') onChunk(current, data);
       else current.flushed();
@@ -61,16 +72,38 @@ async function start({ streamId, title }) {
 }
 
 function onChunk(current, { left, right }) {
-  const pcm = encodeFloat32(left, right); // с запасом: громкие сайты дают пики выше 1
-  current.parts.push(new Blob([pcm])); // Blob Chrome может вытеснить на диск, память не растёт
-  current.bytes += pcm.length;
+  const spectrum = current.analyse(left, right);
+  const pcm = new Float32Array(left.length * 2); // float: громкие сайты дают пики выше 1
+  for (let i = 0; i < left.length; i++) {
+    pcm[i * 2] = left[i];
+    pcm[i * 2 + 1] = right[i];
+  }
+  const { pending } = current;
+  pending.pcm.push(pcm);
+  pending.spectrum.push(spectrum);
+  pending.frames += left.length;
+  events.postMessage({ type: 'audio', at: current.frames, spectrum, rate: current.sampleRate });
   current.frames += left.length;
+  if (pending.frames >= current.sampleRate) save(current);
+  if (current.frames / current.sampleRate >= MAX_SECONDS) stop();
+}
 
-  let peak = 0;
-  for (let i = 0; i < left.length; i++) peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
-  const seconds = current.frames / current.sampleRate;
-  events.postMessage({ type: 'level', peak, seconds });
-  if (seconds >= MAX_SECONDS) stop();
+/** Раз в секунду отдаёт накопленное на диск. */
+function save(current) {
+  const { pcm, spectrum, frames } = current.pending;
+  if (!frames) return;
+  current.pending = { pcm: [], spectrum: [], frames: 0 };
+  const index = current.chunks++;
+  current.saving = current.saving.then(async () => {
+    if (current.failed) return; // дыр в середине записи не оставляем
+    try {
+      await addChunk(current.id, index, { pcm: join(pcm), spectrum: join(spectrum) });
+      current.savedFrames += frames;
+    } catch (error) {
+      current.failed = error;
+      stop();
+    }
+  });
 }
 
 async function stop() {
@@ -85,18 +118,15 @@ async function stop() {
     });
     current.stream.getTracks().forEach((track) => track.stop());
     await current.context.close();
-    if (current.frames) {
-      await addRecording({
-        title: current.title,
-        createdAt: Date.now(),
-        seconds: current.frames / current.sampleRate,
-        sampleRate: current.sampleRate,
-        blob: new Blob([wavHeader(current.bytes, current.sampleRate, { float: true }), ...current.parts], { type: 'audio/wav' }),
-      });
-      events.postMessage({ type: 'saved' });
+    save(current);
+    await current.saving;
+    if (current.savedFrames) {
+      await finishRecording(current.id, current.savedFrames / current.sampleRate);
+      events.postMessage({ type: 'saved', id: current.id });
     }
+    if (current.failed) throw current.failed;
   } catch (error) {
-    events.postMessage({ type: 'error', text: `Не удалось сохранить запись: ${error.message}` });
+    events.postMessage({ type: 'error', text: `Запись сохранилась не целиком: ${error.message}` });
   } finally {
     session = null;
     setStatus('idle');

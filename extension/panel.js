@@ -1,39 +1,45 @@
-import { latestRecording } from './lib/store.js';
-import { clock, fileName } from './lib/names.js';
+// Панель: состояние записи, переключение экранов, список записей, сохранение.
 import * as editor from './editor.js';
+import * as live from './live.js';
+import { refract } from './lib/glass.js';
+import { clock } from './lib/names.js';
+import { listRecordings, recoverRecordings, renameRecording } from './lib/store.js';
 
 const $ = (id) => document.getElementById(id);
 const events = new BroadcastChannel('yxo');
-const ctx = $('scope').getContext('2d');
 
 const NEED_CLICK = 'Нажми иконку yxo на панели Chrome, чтобы разрешить запись этой вкладки.';
+const SILENCE = 'Сейчас тишина. Проверь, что на вкладке играет звук.';
 const SILENCE_SECONDS = 3;
 
 let state = { status: 'idle' };
 let tab = null;
-let peaks = [];
 let heardAt = 0;
-let loaded = false;
+let editing = false; // в редакторе открыта запись
+let opening = false; // запись загружается
 
-// --- Вкладка и запись ---
+// --- Экраны ---
+
+// Адрес вкладки виден расширению, только если на ней нажали иконку. Заодно это признак, что запись разрешена.
+const granted = () => Boolean(tab?.url);
 
 async function refreshTab() {
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   render();
 }
 
-// Адрес вкладки виден расширению, только если на ней нажали иконку. Заодно это признак, что запись разрешена.
-const granted = () => Boolean(tab?.url);
-
 function render() {
-  const recording = state.status === 'recording';
-  $('source-label').textContent = recording ? 'Идёт запись' : 'Вкладка';
-  $('source').textContent = recording ? state.title : granted() ? tab.title : NEED_CLICK;
-  $('record').textContent = recording ? 'Стоп' : state.status === 'stopping' ? 'Сохраняю' : 'Старт';
-  $('record').classList.toggle('on', recording);
-  $('scope').hidden = !recording && loaded; // пока не пишем, место волны занимает редактор
-  $('editor').hidden = !loaded || state.status !== 'idle';
-  $('record').disabled = state.status === 'starting' || state.status === 'stopping';
+  const { status } = state;
+  const busy = status !== 'idle' || opening;
+  const recording = status === 'starting' || status === 'recording';
+  document.body.dataset.view = editing && status === 'idle' ? 'editor' : 'live';
+  $('live').dataset.recording = busy;
+  $('source').textContent = busy ? state.title ?? '' : granted() ? tab.title : NEED_CLICK;
+  const button = $('record');
+  button.querySelector('span').textContent = recording ? 'Стоп' : busy ? 'Сохраняю' : 'Старт';
+  button.querySelector('use').setAttribute('href', busy ? '#i-stop' : '#i-dot');
+  button.disabled = busy && status !== 'recording';
+  $('again').title = granted() ? `Новая запись: ${tab.title}` : 'Новая запись';
 }
 
 function setState(next) {
@@ -41,7 +47,14 @@ function setState(next) {
   render();
 }
 
-const note = (text = '') => { $('note').textContent = text; };
+let noteTimer;
+function note(text = '', stay = false) {
+  clearTimeout(noteTimer);
+  if ($('note').textContent !== text) $('note').textContent = text;
+  if (text && !stay) noteTimer = setTimeout(note, 4000);
+}
+
+// --- Запись ---
 
 async function send(type, data) {
   const answer = await chrome.runtime.sendMessage({ target: 'offscreen', type, ...data });
@@ -61,10 +74,15 @@ function explain(error) {
 }
 
 async function start() {
+  if (state.status !== 'idle') return;
+  if (!granted()) return note(NEED_CLICK);
   note();
   editor.stop();
   const target = tab;
-  setState({ status: 'starting' });
+  live.reset();
+  heardAt = 0;
+  $('clock').textContent = clock(0);
+  setState({ status: 'starting', title: target.title });
   try {
     if (!(await hasRecorder())) {
       await chrome.offscreen.createDocument({
@@ -75,8 +93,6 @@ async function start() {
     }
     // Идентификатор живёт несколько секунд, поэтому берём его последним.
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: target.id });
-    peaks = [];
-    heardAt = 0;
     await send('start', { streamId, title: target.title });
   } catch (error) {
     setState({ status: 'idle' });
@@ -88,18 +104,31 @@ $('record').addEventListener('click', () => {
   if (state.status === 'recording') send('stop').catch((error) => note(error.message));
   else start();
 });
+$('again').addEventListener('click', start);
+
+function onAudio(message) {
+  if (state.status !== 'recording') return;
+  live.push(message);
+  const seconds = message.at / message.rate;
+  $('clock').textContent = clock(seconds);
+  if (live.peakOf(message.spectrum) > 0.0005) heardAt = seconds;
+  if (seconds - heardAt > SILENCE_SECONDS) note(SILENCE, true);
+  else if ($('note').textContent === SILENCE) note();
+}
 
 events.onmessage = ({ data }) => {
   if (data.type === 'tab-granted') {
     note();
     refreshTab();
   } else if (data.type === 'state') {
+    if (data.status === 'recording') editing = false;
+    if (data.status === 'stopping') note();
+    if (data.status === 'idle') live.reset();
     setState(data);
-    if (data.status !== 'recording') note();
-  } else if (data.type === 'level') {
-    onLevel(data);
+  } else if (data.type === 'audio') {
+    onAudio(data);
   } else if (data.type === 'saved') {
-    showLast();
+    openSaved(data.id);
   } else if (data.type === 'error') {
     note(data.text);
   }
@@ -108,65 +137,122 @@ events.onmessage = ({ data }) => {
 chrome.tabs.onActivated.addListener(refreshTab);
 chrome.tabs.onUpdated.addListener((id) => { if (id === tab?.id) refreshTab(); });
 
-// --- Уровень ---
+// --- Список записей ---
 
-function onLevel({ peak, seconds }) {
-  $('clock').textContent = clock(seconds);
-  if (peak > 0.0005) heardAt = seconds;
-  note(seconds - heardAt > SILENCE_SECONDS ? 'Сейчас тишина. Проверь, что на вкладке играет звук.' : '');
-  peaks.push(peak);
-  drawScope();
-}
-
-function drawScope() {
-  const { canvas } = ctx;
-  const scale = devicePixelRatio;
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  ctx.scale(scale, scale);
-  ctx.fillStyle = '#ffa726';
-  const step = 4;
-  peaks = peaks.slice(-Math.floor(width / step));
-  peaks.forEach((peak, i) => {
-    const bar = Math.max(2, Math.min(1, peak) * (height - 12));
-    ctx.fillRect(width - (peaks.length - i) * step, (height - bar) / 2, 2, bar);
-  });
-}
-new ResizeObserver(drawScope).observe($('scope'));
-
-// --- Последняя запись ---
-
-async function showLast() {
-  const recording = await latestRecording();
-  if (!recording) return;
+async function openRecording(recording) {
+  opening = true;
+  render();
   try {
     await editor.load(recording);
-    loaded = true;
-    $('clock').textContent = clock(recording.seconds);
-    render();
+    editing = true;
+    return true;
   } catch (error) {
     note(`Не удалось открыть запись: ${error.message}`);
+    return false;
+  } finally {
+    opening = false;
+    render();
   }
 }
 
+async function openSaved(id) {
+  opening = true; // сразу, чтобы между записью и редактором не мелькал Старт
+  const recordings = await listRecordings();
+  $('ready-history').parentElement.classList.remove('empty');
+  await openRecording(recordings.find((recording) => recording.id === id));
+}
+
+async function showHistory() {
+  const recordings = await listRecordings();
+  $('history').querySelector('ul').replaceChildren(...recordings.map((recording) => {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.innerHTML = '<svg aria-hidden="true"><use href="#i-play"/></svg><span class="name"></span><span class="time"></span>';
+    button.querySelector('.name').textContent = recording.title;
+    button.querySelector('.time').textContent = clock(recording.seconds);
+    button.setAttribute('aria-current', editing && recording.id === editor.current()?.id);
+    button.addEventListener('click', async () => {
+      hideHistory();
+      if (await openRecording(recording)) editor.play();
+    });
+    row.append(button);
+    return row;
+  }));
+  $('history').hidden = false;
+  $('history-open').setAttribute('aria-expanded', true);
+  $('history').querySelector('button')?.focus({ focusVisible: false });
+}
+
+function hideHistory() {
+  $('history').hidden = true;
+  $('history-open').setAttribute('aria-expanded', false);
+}
+
+for (const id of ['history-open', 'ready-history']) {
+  $(id).addEventListener('click', (event) => {
+    event.stopPropagation();
+    showHistory();
+  });
+}
+document.addEventListener('click', (event) => { if (!event.target.closest('#history')) hideHistory(); });
+
+// --- Редактор: название, сохранение, перетаскивание ---
+
+$('title').addEventListener('change', async () => {
+  const recording = editor.current();
+  const title = $('title').value.trim() || recording.title;
+  $('title').value = title;
+  editor.renamed(title); // сначала в памяти: файл могут сохранить сразу же
+  await renameRecording(recording.id, title);
+});
+$('title').addEventListener('keydown', (event) => { if (event.key === 'Enter') $('title').blur(); });
+
+$('trim').addEventListener('click', () => {
+  const seconds = editor.trim();
+  note(seconds > 0.002 ? `Срезано ${seconds.toFixed(3)} с` : 'Тишины по краям нет');
+});
+
 $('save').addEventListener('click', async () => {
-  const { recording, blob } = editor.exportWav();
-  const url = URL.createObjectURL(blob);
+  const button = $('save');
+  button.disabled = true;
   try {
-    const name = fileName(recording.title, new Date(recording.createdAt), 'wav');
+    const { url, name } = await editor.prepare().done;
     await chrome.downloads.download({ url, filename: `yxo/${name}`, conflictAction: 'uniquify' });
-    note('Файл сохраняется в папку yxo внутри Загрузок.');
+    note('Файл сохраняется в Загрузки/yxo');
   } catch (error) {
     note(`Не удалось сохранить файл: ${error.message}`);
   } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    button.disabled = false;
+  }
+});
+
+// Перетаскивание не умеет ждать, поэтому файл готовим заранее, когда мышь подошла к кнопке
+$('drag').addEventListener('pointerenter', () => { editor.prepare(); });
+$('drag').addEventListener('dragstart', (event) => {
+  const { ready } = editor.prepare();
+  if (!ready) {
+    event.preventDefault();
+    note('MP3 ещё готовится, попробуй через секунду');
+    return;
+  }
+  event.dataTransfer.effectAllowed = 'copy';
+  event.dataTransfer.setData('DownloadURL', `${ready.type}:${ready.name}:${ready.url}`);
+});
+$('drag').addEventListener('click', () => note('Зажми кнопку и перетащи сэмпл в DAW или в папку'));
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') hideHistory();
+  if (event.code === 'Space' && document.body.dataset.view === 'editor' && !event.target.closest('button, input')) {
+    event.preventDefault();
+    $('play').click();
   }
 });
 
 // --- Запуск ---
 
+for (const node of document.querySelectorAll('[data-lens]')) refract(node);
 await refreshTab();
-await showLast();
 if (await hasRecorder()) setState(await send('state'));
+if (state.status === 'idle' && (await recoverRecordings())) note('Прошлая запись оборвалась. Сохранил всё, что успело записаться');
+$('ready-history').parentElement.classList.toggle('empty', !(await listRecordings()).length);

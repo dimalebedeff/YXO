@@ -31,6 +31,13 @@ const pages = {
   '/iframe': `<title>Чужой iframe</title><iframe allow=autoplay src="http://localhost:PORT/element"></iframe>`,
   '/loud': `<title>Громко</title><button id=b>play</button><script>b.onclick=()=>{
     const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=1.5;o.frequency.value=100;o.connect(g).connect(c.destination);o.start()}</script>`,
+  '/beat': `<title>Бит для проверки волны</title><button id=b>play</button><script>b.onclick=()=>{
+    const c=new AudioContext(),n=c.createBuffer(1,c.sampleRate,c.sampleRate);n.getChannelData(0).forEach((_,i,a)=>a[i]=Math.random()*2-1);
+    const env=(t,v,d)=>{const g=c.createGain();g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);g.connect(c.destination);return g};
+    const osc=(t,f,v,d,type)=>{const o=c.createOscillator();o.type=type||'sine';o.frequency.setValueAtTime(f*(type?1:3),t);if(!type)o.frequency.exponentialRampToValueAtTime(f,t+.05);o.connect(env(t,v,d));o.start(t);o.stop(t+d)};
+    const noise=(t,f,v,d)=>{const s=c.createBufferSource(),h=c.createBiquadFilter();s.buffer=n;h.type='highpass';h.frequency.value=f;s.connect(h).connect(env(t,v,d));s.start(t);s.stop(t+d)};
+    for(let i=0;i<160;i++){const t=c.currentTime+.1+i*.158;if(i%8==0||i%16==10)osc(t,50,.75,.55);if(i%8==4){noise(t,1200,.5,.18);osc(t,190,.3,.1)}
+    noise(t,7000,.18,.05);if(i%4==2)[0,3,7].forEach(k=>osc(t,440*2**((k+[0,-4,3,-2][(i>>4)%4])/12),.07,.4,'triangle'))}}</script>`,
   '/silent': '<title>Тишина</title>',
 };
 const server = createServer((req, res) => {
@@ -52,8 +59,8 @@ const browser = await puppeteer.launch({
   args: ['--window-size=1200,900', '--disable-audio-output'], // вывод в никуда, но захват работает,
 });
 
-const wavs = () => (existsSync(join(out, 'yxo')) ? readdirSync(join(out, 'yxo')) : [])
-  .filter((f) => f.endsWith('.wav')).map((f) => join('yxo', f));
+const files = () => (existsSync(join(out, 'yxo')) ? readdirSync(join(out, 'yxo')) : [])
+  .filter((f) => /\.(wav|mp3)$/.test(f)).map((f) => join('yxo', f));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function analyse(file) {
@@ -85,17 +92,38 @@ try {
 
   let panel;
   const click = (sel) => panel.evaluate((x) => document.querySelector(x).click(), sel);
-  const label = (text) => panel.waitForFunction((t) => document.getElementById('record').textContent === t, {}, text);
+  const ready = (view) => panel.waitForFunction((v) => document.body.dataset.view === v, {}, view);
+  const recording = () => panel.waitForFunction(() => {
+    const b = document.getElementById('record');
+    return b.textContent === 'Стоп' && !b.disabled;
+  });
+  const shot = async (name) => {
+    await panel.bringToFront();
+    await panel.screenshot({ path: join(out, `${name}.png`) });
+  };
+  const text = (sel) => panel.$eval(sel, (e) => e.textContent);
+  const openedTitle = (title) => panel.waitForFunction((t) =>
+    document.body.dataset.view === 'editor' && document.getElementById('title').value === t, {}, title);
+  async function record(page, title, ms) {
+    await page.bringToFront();
+    await extension.triggerAction(page);
+    await panel.waitForFunction((t) => document.getElementById('again').title.endsWith(t), {}, title);
+    await (await page.$('#b')).click();
+    await sleep(300);
+    await click((await panel.evaluate(() => document.body.dataset.view)) === 'editor' ? '#again' : '#record');
+    await recording();
+    await sleep(ms);
+  }
   async function save() {
-    const before = wavs();
+    const before = files();
     await click('#save');
     let file;
     for (let i = 0; i < 50 && !file; i++) {
       await sleep(100);
-      file = wavs().find((f) => !before.includes(f));
+      file = files().find((f) => !before.includes(f));
     }
     assert.ok(file, `файл не скачался: ${await panel.$eval('#note', (e) => e.textContent)}`);
-    assert.match(file, /^yxo[\\/].+ \d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d+\))?\.wav$/, 'папка и имя файла');
+    assert.match(file, /^yxo[\\/].+ \d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d+\))?\.(wav|mp3)$/, 'папка и имя файла');
     await sleep(300);
     return file;
   }
@@ -106,8 +134,7 @@ try {
 
     if (panel) {
       await sleep(300);
-      assert.match(await panel.$eval('#source', (e) => e.textContent), /Нажми иконку/);
-      await panel.evaluate(() => document.getElementById('record').click());
+      await click('#again'); // на новой вкладке иконку ещё не нажимали
       await panel.waitForFunction(() => /Нажми иконку/.test(document.getElementById('note').textContent));
     }
     await extension.triggerAction(page);
@@ -115,18 +142,21 @@ try {
       const target = await browser.waitForTarget((t) => t.url().endsWith('/panel.html'), { timeout: 10000 });
       panel = await target.asPage();
       panel.on('pageerror', (e) => console.log('ошибка панели:', e.message));
+      panel.on('console', (m) => { if (['error', 'warn'].includes(m.type())) console.log('консоль панели:', m.text()); });
+      await panel.setViewport({ width: 400, height: 860, deviceScaleFactor: 2 });
+      await sleep(1000);
+      assert.equal(await panel.$eval('#ready-history', (e) => e.offsetWidth), 0, 'список пуст, кнопка скрыта');
+      await shot('ready');
     }
-    await panel.waitForFunction(() => !/Нажми/.test(document.getElementById('source').textContent));
+    await panel.waitForFunction(() => document.getElementById('again').title.length > 'Новая запись: '.length);
 
     const frame = path === '/iframe' ? page.frames()[1] : page;
     await (await frame.$('#b')).click(); // настоящий клик: без жеста Chrome не даст играть
-    await click('#record');
-    await label('Стоп');
+    await click((await panel.evaluate(() => document.body.dataset.view)) === 'editor' ? '#again' : '#record');
+    await recording();
     await sleep(3000);
-    await panel.screenshot({ path: join(out, `panel${path.replace('/', '-')}.png`) });
     await click('#record');
-    await label('Старт');
-    await panel.waitForFunction(() => !document.getElementById('editor').hidden);
+    await ready('editor');
     await sleep(200);
     const file = await save();
     const a = analyse(join(out, file));
@@ -138,61 +168,132 @@ try {
   }
 
   // Редактор на последней записи.
-  const value = (id) => panel.$eval(id, (e) => +e.value);
+  const seconds = (id) => panel.$eval(id, (e) => {
+    const [m, rest] = e.value.split(':');
+    return m * 60 + +rest;
+  });
   const type = (id, v) => panel.$eval(id, (e, x) => { e.value = x; e.dispatchEvent(new Event('change')); }, v);
-  await type('#from', 0.5);
-  await type('#to', 1.75);
+  await panel.evaluate(() => document.getElementById('stage').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await type('#start', '0,5');
+  await type('#end', '0:01.750');
   let cut = analyse(join(out, await save()));
   assert.equal(cut.seconds, 1.25, 'вырезан ровно выделенный кусок');
+  assert.equal(await text('#length'), '1.250 с');
   assert.ok(Math.abs(cut.L440 - AMP) < AMP * 0.05, 'громкость не тронута');
   await click('#normalize');
   cut = analyse(join(out, await save()));
   assert.ok(Math.abs(cut.L440 - 0.966) < 0.02, `нормализация: ${cut.L440}`);
 
-  const wave = await panel.$('#wave');
-  const box = await wave.boundingBox();
-  const y = box.y + 30;
-  const total = await panel.$eval('#to', (e) => +e.max);
-  const at = (t) => box.x + (t / total) * box.width;
-  const drag = async (a, b) => {
-    await panel.mouse.move(at(a), y);
+  // MP3 раскодируем самим Chrome и сверяем длину и громкость
+  await click('#format');
+  const mp3 = await save();
+  assert.match(mp3, /\.mp3$/);
+  const decoded = await panel.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const b = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.buffer);
+    const peak = (ch) => b.getChannelData(ch).slice(20000, 40000).reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+    return { seconds: b.duration, left: peak(0), right: peak(1) };
+  }, readFileSync(join(out, mp3)).toString('base64'));
+  console.log('mp3', decoded, `${Math.round((readFileSync(join(out, mp3)).length * 8) / decoded.seconds / 1000)} кбит/с`);
+  assert.ok(Math.abs(decoded.seconds - 1.25) < 0.1 && Math.abs(decoded.left - 0.966) < 0.05, 'MP3');
+  await click('#format');
+
+  const box = await (await panel.$('#stage')).boundingBox();
+  const handleX = (edge) => panel.$eval(`[data-handle=${edge}] i`, (e) => {
+    const r = e.getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  });
+  const drag = async ([x, y], dx) => {
+    await panel.mouse.move(x, y);
     await panel.mouse.down();
-    await panel.mouse.move(at(b), y, { steps: 5 });
+    await panel.mouse.move(x + dx, y, { steps: 6 });
+    const loupe = await panel.$eval('#loupe', (e) => !e.hidden);
     await panel.mouse.up();
+    return loupe;
   };
-  await drag(1.75, 2.5); // правая ручка
-  assert.ok(Math.abs((await value('#to')) - 2.5) < 0.03 && (await value('#from')) === 0.5, 'ручка конца');
-  await drag(1.8, 1); // новое выделение справа налево
-  assert.ok(Math.abs((await value('#from')) - 1) < 0.03 && Math.abs((await value('#to')) - 1.8) < 0.03, 'новое выделение');
+  const total = await panel.evaluate(async () => (await (await import('/lib/store.js')).listRecordings())[0].seconds);
+  const px = total / 0.86 / box.width; // по краям поля под ручки
+  assert.ok(await drag(await handleX('end'), 60), 'лупа видна, пока тянешь');
+  assert.ok(Math.abs((await seconds('#end')) - 1.75 - 60 * px) < 0.02 && (await seconds('#start')) === 0.5, 'ручка конца');
+  await drag([box.x + 200, box.y + 60], -100); // новое выделение справа налево
+  assert.ok(Math.abs((await seconds('#end')) - (await seconds('#start')) - 100 * px) < 0.02, 'новое выделение');
+  const before = await seconds('#start');
+  await panel.focus('[data-handle=start]');
+  await panel.keyboard.press('ArrowRight');
+  assert.ok(Math.abs((await seconds('#start')) - before - 0.001) < 0.0011, 'стрелка двигает на 1 мс');
 
   await click('#loop');
   await click('#play');
-  await sleep(1300); // дольше выделения: луп обязан играть дальше
-  assert.equal(await panel.$eval('#play', (e) => e.textContent), 'Пауза', 'луп играет');
-  await panel.screenshot({ path: join(out, 'panel-editor.png') });
+  await sleep(1600); // дольше выделения: луп обязан играть дальше
+  assert.equal((await text('#play')).trim(), 'Stop', 'луп играет');
   await click('#loop');
-  await panel.waitForFunction(() => document.getElementById('play').textContent === 'Слушать');
+  await panel.waitForFunction(() => document.getElementById('play').textContent.trim() === 'Play');
   await click('#normalize');
   console.log('редактор: ок');
+
+  // Переименование попадает в имя файла и в список
+  await type('#title', 'Мой луп');
+  assert.match(await save(), /Мой луп/);
+  await click('#history-open');
+  await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 3);
+  assert.equal(await text('#history li .name'), 'Мой луп');
+  await panel.evaluate(() => document.querySelectorAll('#history li button')[1].click());
+  await openedTitle('Web Audio');
+  await click('#play');
+  console.log('история и переименование: ок');
+
+  // Данные, которые уходят в систему при перетаскивании
+  const dragged = await panel.evaluate(() => {
+    const data = new DataTransfer();
+    document.getElementById('drag').dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true }));
+    return data.getData('DownloadURL');
+  });
+  assert.match(dragged, /^audio\/wav:Web Audio [^:]+\.wav:blob:chrome-extension:/);
+
+  // Вид на настоящем материале
+  const beat = await browser.newPage();
+  await beat.goto(`${base}/beat`);
+  await record(beat, 'волны', 5200);
+  await shot('rec');
+  await click('#record');
+  await openedTitle('Бит для проверки волны');
+  await sleep(500);
+  await shot('edit');
+  await click('#loop');
+  await click('#normalize');
+  await sleep(300);
+  await shot('edit-loop');
+  await click('#history-open');
+  await sleep(300);
+  await shot('history');
+  await panel.keyboard.press('Escape');
+  await panel.setViewport({ width: 320, height: 640, deviceScaleFactor: 2 });
+  await sleep(400);
+  await shot('edit-320');
+  await panel.setViewport({ width: 480, height: 900, deviceScaleFactor: 2 });
+  await click('#loop');
+  await click('#normalize');
+  await sleep(400);
+  const [hx, hy] = await handleX('start');
+  await panel.mouse.move(hx, hy);
+  await panel.mouse.down();
+  await panel.mouse.move(hx + 40, hy, { steps: 4 });
+  await sleep(200);
+  await shot('edit-480-loupe');
+  await panel.mouse.up();
+  await panel.setViewport({ width: 400, height: 860, deviceScaleFactor: 2 });
+  await beat.close();
 
   // Громкий источник: запись не должна срезать пики, файл не должен перегружаться.
   const loud = await browser.newPage();
   await loud.goto(`${base}/loud`);
-  await loud.bringToFront();
-  await extension.triggerAction(loud);
-  await panel.waitForFunction(() => document.getElementById('source').textContent === 'Громко');
-  await (await loud.$('#b')).click();
-  await sleep(300);
+  await record(loud, 'Громко', 1500);
   await click('#record');
-  await label('Стоп');
-  await sleep(1500);
-  await click('#record');
-  await label('Старт');
-  await panel.waitForFunction(() => document.getElementById('wave-title').textContent === 'Громко');
+  await openedTitle('Громко');
   const peak = await panel.evaluate(async () => {
-    const { latestRecording } = await import('/lib/store.js');
-    const f = new Float32Array((await (await latestRecording()).blob.arrayBuffer()).slice(44));
-    return f.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+    const { listRecordings, loadAudio } = await import('/lib/store.js');
+    const { channels: [data] } = await loadAudio((await listRecordings())[0]);
+    return data.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
   });
   console.log('пик громкого источника в записи:', peak);
   await loud.close();
@@ -202,13 +303,44 @@ try {
   await page.goto(`${base}/silent`);
   await page.bringToFront();
   await extension.triggerAction(page);
-  await panel.waitForFunction(() => document.getElementById('source').textContent === 'Тишина');
-  await panel.evaluate(() => document.getElementById('record').click());
+  await panel.waitForFunction(() => document.getElementById('again').title.endsWith('Тишина'));
+  await click('#again');
   await panel.waitForFunction(() => /Сейчас тишина/.test(document.getElementById('note').textContent), { timeout: 8000 });
   await page.close();
-  await panel.waitForFunction(() => document.getElementById('wave-title').textContent === 'Тишина');
+  await openedTitle('Тишина');
   console.log('закрытие вкладки и предупреждение о тишине: ок');
-  await panel.screenshot({ path: join(out, 'panel-idle.png') });
+
+  // Обрыв посреди записи: убиваем документ записи и открываем панель заново.
+  const crash = await browser.newPage();
+  await crash.goto(`${base}/webaudio`);
+  await record(crash, 'Web Audio', 3500);
+  await panel.evaluate(() => chrome.offscreen.closeDocument());
+  await panel.reload();
+  await panel.waitForFunction(() => /оборвалась/.test(document.getElementById('note').textContent));
+  const rescued = await panel.evaluate(async () => {
+    const { listRecordings, loadAudio } = await import('/lib/store.js');
+    const [r] = await listRecordings();
+    const { channels } = await loadAudio(r);
+    return { title: r.title, seconds: r.seconds, loaded: channels[0].length / r.sampleRate };
+  });
+  console.log('после обрыва спасено:', rescued);
+  assert.ok(rescued.title === 'Web Audio' && rescued.seconds >= 2 && rescued.loaded === rescued.seconds);
+
+  // Хранится не больше десяти записей, вместе со звуком
+  const kept = await panel.evaluate(async () => {
+    const store = await import('/lib/store.js');
+    for (let i = 0; i < 12; i++) {
+      const id = await store.createRecording({ title: `t${i}`, createdAt: Date.now(), sampleRate: 48000 });
+      await store.addChunk(id, 0, { pcm: new Float32Array(96000), spectrum: new Float32Array(9000) });
+      await store.finishRecording(id, 1);
+    }
+    const db = await new Promise((r) => { const q = indexedDB.open('yxo'); q.onsuccess = () => r(q.result); });
+    const chunks = await new Promise((r) => { const q = db.transaction('chunks').objectStore('chunks').count(); q.onsuccess = () => r(q.result); });
+    const list = await store.listRecordings();
+    return { count: list.length, first: list[0].title, chunks };
+  });
+  assert.deepEqual(kept, { count: 10, first: 't11', chunks: 10 });
+  console.log('десять последних: ок');
 } finally {
   await browser.close();
   server.close();

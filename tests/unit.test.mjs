@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeFloat32, encodePcm24, wavHeader } from '../extension/lib/wav.js';
-import { gainFor, overview, range, render, trimSilence } from '../extension/lib/audio.js';
-import { clock, fileName } from '../extension/lib/names.js';
+import { encodePcm24, wavHeader } from '../extension/lib/wav.js';
+import { gainFor, render, trimSilence } from '../extension/lib/audio.js';
+import { createAnalyser, FIELDS, HOP } from '../extension/lib/spectrum.js';
+import { shape } from '../extension/lib/shape.js';
+import { clock, fileName, parseTime, stamp } from '../extension/lib/names.js';
 
 test('PCM 24 бит: чередование каналов, знак и ограничение', () => {
   const b = Buffer.from(encodePcm24(new Float32Array([0, 1, -1]), new Float32Array([0.5, 2, -0.5])));
@@ -29,13 +31,6 @@ test('имя файла', () => {
 test('часы', () => {
   assert.equal(clock(0), '00:00.0');
   assert.equal(clock(67.49), '01:07.4');
-});
-
-test('float 32 бит хранит пики выше единицы', () => {
-  const b = Buffer.from(encodeFloat32(new Float32Array([1.5]), new Float32Array([-2])));
-  assert.deepEqual([b.readFloatLE(0), b.readFloatLE(4)], [1.5, -2]);
-  const h = Buffer.from(wavHeader(8, 44100, { float: true }));
-  assert.deepEqual([h.readUInt16LE(20), h.readUInt16LE(32), h.readUInt16LE(34)], [3, 8, 32]);
 });
 
 const burst = (total, from, to, level) => {
@@ -66,9 +61,41 @@ test('готовый сэмпл: точная длина, края в нуле, 
   assert.equal(ch[0][100], 2);
 });
 
-test('обзор волны совпадает с точным подсчётом', () => {
-  const a = Float32Array.from({ length: 5000 }, (_, i) => Math.sin(i));
-  const ch = [a, a.map((x) => x / 2)];
-  const [lo, hi] = range(ch, overview(ch), 0, 5000);
-  assert.deepEqual([lo, hi], [Math.min(...a), Math.max(...a)]);
+
+const RATE = 44100;
+const sound = (seconds, f) =>
+  Float32Array.from({ length: Math.ceil((seconds * RATE) / HOP) * HOP }, (_, i) => f(i / RATE));
+const toneAt = (data, t) => shape(createAnalyser(RATE)(data, data), RATE).tone[Math.round((t * RATE) / HOP)];
+
+test('цвет: бас внизу шкалы, середина посередине, тарелка наверху', () => {
+  const sine = (f) => sound(0.5, (t) => 0.5 * Math.sin(2 * Math.PI * f * t));
+  assert.ok(toneAt(sine(55), 0.3) < 0.1);
+  const middle = toneAt(sine(700), 0.3);
+  assert.ok(middle > 0.25 && middle < 0.6, String(middle));
+  assert.ok(toneAt(sine(9000), 0.3) > 0.9);
+});
+
+test('каждый удар получает свой цвет', () => {
+  const hit = (t, at, f) => (t < at ? 0 : 0.8 * Math.sin(2 * Math.PI * f * (t - at)) * Math.exp(-(t - at) * 25));
+  const data = sound(1, (t) => hit(t, 0.1, 60) + hit(t, 0.5, 8000));
+  assert.ok(toneAt(data, 0.15) < 0.2);
+  assert.ok(toneAt(data, 0.55) > 0.8);
+});
+
+test('разбор кусками совпадает с разбором целиком', () => {
+  const data = sound(0.4, (t) => Math.sin(t * 900) * Math.sin(t * 40000));
+  const whole = createAnalyser(RATE)(data, data);
+  const push = createAnalyser(RATE);
+  const parts = [];
+  for (let i = 0; i < data.length; i += 2048) {
+    const part = data.subarray(i, i + 2048);
+    parts.push(...push(part, part));
+  }
+  assert.equal(whole.length, (data.length / HOP) * FIELDS);
+  assert.deepEqual(Float32Array.from(parts), whole);
+});
+
+test('время обрезки', () => {
+  assert.equal(stamp(61.2404), '01:01.240');
+  assert.deepEqual(['1:02.5', '62,5', '0.3', 'abc', ''].map(parseTime), [62.5, 62.5, 0.3, null, null]);
 });

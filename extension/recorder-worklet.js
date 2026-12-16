@@ -1,4 +1,4 @@
-const CHUNK = 4096;
+const CHUNK = 2048; // кратно шагу сетки в lib/spectrum.js
 
 class Recorder extends AudioWorkletProcessor {
   constructor() {

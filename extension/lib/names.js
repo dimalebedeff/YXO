@@ -17,3 +17,15 @@ export function clock(seconds) {
   const tenths = Math.floor(seconds * 10);
   return `${pad(Math.floor(tenths / 600))}:${pad(Math.floor(tenths / 10) % 60)}.${tenths % 10}`;
 }
+
+/** Секунды в 00:01.240. */
+export function stamp(seconds) {
+  const ms = Math.round(seconds * 1000);
+  return `${pad(Math.floor(ms / 60000))}:${pad(Math.floor(ms / 1000) % 60)}.${String(ms % 1000).padStart(3, '0')}`;
+}
+
+/** Понимает 1:02.5, 62.5 и 62,5. Иначе null. */
+export function parseTime(text) {
+  const match = text.trim().replace(',', '.').match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  return match ? Number(match[1] ?? 0) * 60 + Number(match[2]) : null;
+}
