@@ -12,7 +12,8 @@ const MIN_SECONDS = 0.01;
 const MIN_VIEW = 0.02; // с, самое сильное приближение
 const SEAM = 0.06; // с по каждую сторону стыка
 const LOUPE = 44; // сэмплов по каждую сторону реза
-const FLOOR_BLEED = 54; // px: запас под размытие, чтобы край отражения не темнел
+const FLOOR_RISE = 130; // px: отражение начинается выше кнопок и проявляется постепенно
+const FLOOR_BLEED = 24; // px: запас под размытие, чтобы нижний край не темнел
 const MARGIN = 0.07; // поле за краями записи, доля ширины: там стоят ручки
 
 const $ = (id) => document.getElementById(id);
@@ -180,9 +181,10 @@ function paint() {
     ...small, rate, step: all, gain, start: 0, plain: true, selected: [Math.round(start / all), Math.round(end / all)],
   });
 
-  // Под стеклом волна отражается размытым светом: canvas намеренно крошечный, остальное размывает CSS.
+  // Отсвет волны, как на мокром полу: вширь удары различимы, по вертикали тянутся мягкими полосами.
+  // Для этого у canvas много столбцов и мало строк, растягивание само размывает его по вертикали.
   const floor = $('floor');
-  floor.style.height = `${$('editor').clientHeight - document.querySelector('.drops').offsetTop + FLOOR_BLEED}px`;
+  floor.style.height = `${$('editor').clientHeight - document.querySelector('.drops').offsetTop + FLOOR_RISE + FLOOR_BLEED}px`;
   const g = floor.getContext('2d');
   g.imageSmoothingQuality = 'high';
   g.setTransform(1, 0, 0, -1, 0, floor.height);
