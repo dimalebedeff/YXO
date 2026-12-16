@@ -230,28 +230,15 @@ function pinButton(recording) {
   return button;
 }
 
-/** Удаление в два клика: вернуть запись нельзя. Увёл мышь или фокус, и кнопка снова обычная. */
 function deleteButton(recording) {
   const button = document.createElement('button');
-  const reset = () => {
-    button.classList.remove('sure');
-    button.innerHTML = '<svg aria-hidden="true"><use href="#i-delete"/></svg>';
-    button.setAttribute('aria-label', `Удалить запись ${label(recording)}`);
-  };
   button.type = 'button';
   button.className = 'delete';
   button.title = 'Удалить';
-  reset();
-  button.addEventListener('pointerleave', reset);
-  button.addEventListener('blur', reset);
+  button.innerHTML = '<svg aria-hidden="true"><use href="#i-delete"/></svg>';
+  button.setAttribute('aria-label', `Удалить запись ${label(recording)}`);
   button.addEventListener('click', async (event) => {
     event.stopPropagation();
-    if (!button.classList.contains('sure')) {
-      button.classList.add('sure');
-      button.textContent = 'Удалить?';
-      button.removeAttribute('aria-label');
-      return;
-    }
     button.disabled = true;
     await removeRecording(recording.id);
     if (editing && recording.id === editor.current()?.id) {

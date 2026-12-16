@@ -563,16 +563,12 @@ try {
   assert.deepEqual(kept, { count: 11, first: 't11', pinned: true, chunks: 10 });
   console.log('десять последних и закреплённая: ок');
 
-  // Удаление в два клика. Открытая запись закрывается вместе с удалением
+  // Удаление в один клик. Открытая запись закрывается вместе с удалением
   const rows = () => panel.$$eval('#history .name', (all) => all.map((e) => e.textContent));
   await panel.reload();
   await sleep(500);
   await click('#ready-history');
   await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 10);
-  await click('#history .delete');
-  assert.equal(await text('#history .delete'), 'Удалить?');
-  assert.equal((await rows()).length, 10, 'один клик ничего не удаляет');
-  await shot('history-delete');
   await click('#history .delete');
   await panel.waitForFunction(() => document.querySelectorAll('#history li').length === 9);
   assert.match((await rows())[0], / t10$/);
@@ -580,7 +576,6 @@ try {
   await openedTitle('t10');
   await click('#history-open');
   await panel.waitForFunction(() => !document.getElementById('history').hidden);
-  await click('#history .delete');
   await click('#history .delete');
   await ready('live');
   const orphans = await panel.evaluate(async () => {

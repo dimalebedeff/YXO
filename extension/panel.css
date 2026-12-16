@@ -178,7 +178,7 @@ body:has(#history:not([hidden])) :is(.drops, #seam, .drop-record, .drop-clock), 
 #about .row:last-child { border-radius: var(--near) var(--near) var(--in) var(--in); }
 #update { flex: none; min-height: 44px; border-radius: var(--near); color: var(--bg); background: var(--amber); }
 #update:hover { background: var(--amber-light); }
-#update:focus-visible, #history .delete.sure:focus-visible { outline-color: var(--bg); outline-offset: -4px; }
+#update:focus-visible { outline-color: var(--bg); outline-offset: -4px; }
 
 #history { bottom: 10px; }
 /* Листается список, а не весь лист: кромка стекла и заголовок стоят на месте */
@@ -198,8 +198,6 @@ body:has(#history:not([hidden])) :is(.drops, #seam, .drop-record, .drop-clock), 
 #history .pin:hover, #history .delete:hover { color: var(--text); }
 #history .pin[aria-pressed="true"] { color: var(--amber); }
 #history .pin[aria-pressed="true"] svg { fill: currentColor; }
-/* Вопрос закрывает булавку, поэтому строка не двигается */
-#history .delete.sure { z-index: 1; width: 88px; margin-left: -44px; color: var(--bg); background: var(--danger); font-size: 13px; font-weight: 600; }
 #history li:last-child .open { border-bottom-left-radius: var(--in); }
 #history li:last-child .delete { border-bottom-right-radius: var(--in); }
 #history .text { flex: 1; text-align: left; }
