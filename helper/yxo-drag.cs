@@ -1,22 +1,32 @@
-// Помощник перетаскивания. Chrome не отдаёт файл другой программе, пока его тянут: Проводник забирает его
+// Помощник YXO: перетаскивает файл в DAW и обновляет расширение.
+//
+// Chrome не отдаёт файл другой программе, пока его тянут: Проводник забирает его
 // после броска, а DAW просит сразу и получает отказ. Поэтому настоящий WAV перетаскивает эта программа.
 //
 // Запускает её сам Chrome (native messaging). Сообщения: 4 байта длины и JSON.
 //   от расширения: { type: "file", name } , затем { type: "data", data: base64 }..., затем { type: "drag" }
-//   обратно:       { type: "ready" } и { type: "done", dropped: bool } или { type: "error", text }
-// Файл ложится в Загрузки\yxo и остаётся там, если его куда-то бросили: проект DAW ссылается на него.
+//   или            { type: "update", version, current }, ответ { type: "updated" } или error
+//   обратно:       { type: "ready", canUpdate } и { type: "done", dropped: bool } или { type: "error", text }
+// Файл ложится в Загрузки\YXO и остаётся там, если его куда-то бросили: проект DAW ссылается на него.
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 static class Program
 {
+    const string Releases = "https://github.com/dimalebedeff/yxo/releases/download/";
+    static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly string FolderFile = Path.Combine(Home, "folder.txt"); // где лежит YXO, пишет install.ps1
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
     static readonly Stream Output = Console.OpenStandardOutput();
     static Control window;
@@ -30,7 +40,7 @@ static class Program
         window.CreateControl();
         IntPtr handle = window.Handle; // создаёт окно, без него некуда передавать вызовы
         new Thread(Read) { IsBackground = true }.Start();
-        Send(new { type = "ready" });
+        Send(new { type = "ready", canUpdate = File.Exists(FolderFile) });
         Application.Run();
     }
 
@@ -85,7 +95,7 @@ static class Program
         {
             case "file":
                 Discard();
-                string folder = Path.Combine(Downloads(), "yxo");
+                string folder = Path.Combine(Downloads(), "YXO");
                 Directory.CreateDirectory(folder);
                 path = Free(folder, Path.GetFileName((string)message["name"]));
                 file = new FileStream(path, FileMode.CreateNew);
@@ -101,6 +111,72 @@ static class Program
                 file = null;
                 window.Invoke((MethodInvoker)Drag);
                 break;
+            case "update":
+                Update((string)message["version"], (string)message["current"]);
+                Send(new { type = "updated" });
+                break;
+        }
+    }
+
+    /// Ставит версию из релиза GitHub поверх установленной. Адрес зашит здесь, расширение передаёт только номер.
+    static void Update(string version, string current)
+    {
+        if (!Regex.IsMatch(version, @"^\d+(\.\d+){1,3}$")) throw new Exception("Неверный номер версии");
+        string folder = File.ReadAllText(FolderFile).Trim();
+        string manifest = Path.Combine(folder, "extension", "manifest.json");
+        // Папку могли перенести или распаковать новую рядом. Чужое не трогаем
+        if (!File.Exists(manifest) || VersionIn(manifest) != current)
+            throw new Exception("Не нашёл папку YXO. Запусти в ней install.cmd и попробуй снова");
+
+        string temp = Path.Combine(Home, "update");
+        if (Directory.Exists(temp)) Directory.Delete(temp, true);
+        Directory.CreateDirectory(temp);
+        try
+        {
+            string zip = Path.Combine(temp, "yxo.zip");
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+            try { using (var web = new WebClient()) web.DownloadFile(Releases + "v" + version + "/yxo-" + version + ".zip", zip); }
+            catch (WebException) { throw new Exception("Не скачалось. Проверь интернет и попробуй снова"); }
+            ZipFile.ExtractToDirectory(zip, temp);
+            string fresh = Path.Combine(temp, "yxo");
+            string freshManifest = Path.Combine(fresh, "extension", "manifest.json");
+            if (VersionIn(freshManifest) != version) throw new Exception("В архиве другая версия");
+
+            foreach (string from in Directory.GetFiles(fresh, "*", SearchOption.AllDirectories))
+            {
+                if (from == freshManifest) continue;
+                string to = Path.Combine(folder, from.Substring(fresh.Length + 1));
+                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                File.Copy(from, to, true);
+            }
+            Install(Path.Combine(folder, "helper", "install.ps1"));
+            // Номер версии меняется последним: если что-то сорвётся раньше, обновление можно повторить
+            File.Copy(freshManifest, manifest, true);
+        }
+        finally { Directory.Delete(temp, true); }
+    }
+
+    static string VersionIn(string manifest)
+    {
+        return (string)Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(manifest))["version"];
+    }
+
+    /// Пересобирает помощник. Вывод забираем себе, иначе он попадёт в канал, по которому идут сообщения Chrome.
+    static void Install(string script)
+    {
+        var info = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"")
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        using (var process = Process.Start(info))
+        {
+            process.StandardInput.Close();
+            process.ErrorDataReceived += delegate { };
+            process.BeginErrorReadLine();
+            process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            if (process.ExitCode != 0) throw new Exception("Помощник не собрался. Запусти install.cmd в папке YXO");
         }
     }
 

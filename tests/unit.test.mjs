@@ -6,7 +6,7 @@ import { createAnalyser, FIELDS, HOP } from '../extension/lib/spectrum.js';
 import { shape } from '../extension/lib/shape.js';
 import { key, tempo } from '../extension/lib/music.js';
 import { gainAt, speedGain } from '../extension/lib/pointer.js';
-import { clock, label, parseTime, songTitle, stamp } from '../extension/lib/names.js';
+import { isNewer, clock, label, parseTime, songTitle, stamp } from '../extension/lib/names.js';
 
 test('PCM 24 бит: чередование каналов, знак и ограничение', () => {
   const b = Buffer.from(encodePcm24(new Float32Array([0, 1, -1]), new Float32Array([0.5, 2, -0.5])));
@@ -167,4 +167,11 @@ test('реверс', () => {
   assert.equal(out[100], data[1899]);
   assert.equal(data[1500], Math.fround(1500 / 48000), 'запись не тронута');
   assert.equal(label({ title: 'Loop', createdAt: new Date(2026, 0, 2, 3, 4).getTime(), reverse: true }), '2026-01-02 03-04 Loop reverse');
+});
+
+test('сравнение версий', () => {
+  assert.equal(isNewer('0.9.1', '0.10.0'), true);
+  assert.equal(isNewer('0.10.0', '0.9.1'), false);
+  assert.equal(isNewer('1.0', '1.0.0'), false);
+  assert.equal(isNewer('0.10.0', 'latest'), false);
 });

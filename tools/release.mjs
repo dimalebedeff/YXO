@@ -12,10 +12,10 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
 const out = join(dist, 'yxo');
 rmSync(dist, { recursive: true, force: true });
-mkdirSync(join(out, 'helper'), { recursive: true });
+for (const folder of ['helper', 'design']) mkdirSync(join(out, folder), { recursive: true });
 
 cpSync(join(root, 'extension'), join(out, 'extension'), { recursive: true });
-for (const file of ['helper/install.ps1', 'helper/yxo-drag.cs', 'install.cmd', 'uninstall.cmd', 'README.md']) {
+for (const file of ['helper/install.ps1', 'helper/yxo-drag.cs', 'install.cmd', 'uninstall.cmd', 'README.md', 'LICENSE', 'design/rec.png', 'design/edit.png']) {
   cpSync(join(root, file), join(out, file));
 }
 const path = join(out, 'extension', 'manifest.json');

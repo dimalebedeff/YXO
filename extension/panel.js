@@ -1,4 +1,5 @@
 // Панель: состояние записи, переключение экранов, список записей, сохранение.
+import * as about from './about.js';
 import * as helper from './drag.js';
 import * as editor from './editor.js';
 import * as live from './live.js';
@@ -9,7 +10,7 @@ import { listRecordings, recoverRecordings, removeRecording, updateRecording } f
 const $ = (id) => document.getElementById(id);
 const events = new BroadcastChannel('yxo');
 
-const NEED_CLICK = 'Нажми иконку yxo на панели Chrome, чтобы разрешить запись этой вкладки.';
+const NEED_CLICK = 'Нажми иконку YXO на панели Chrome, чтобы разрешить запись этой вкладки.';
 const SILENCE = 'Сейчас тишина. Проверь, что на вкладке играет звук.';
 const SILENT = 'Записалась полная тишина, сохранять нечего. Возможно, сайт запрещает запись.';
 const SILENCE_SECONDS = 3;
@@ -303,8 +304,8 @@ $('save').addEventListener('click', async () => {
   button.disabled = true;
   try {
     const { url, name } = await editor.prepare();
-    await chrome.downloads.download({ url, filename: `yxo/${name}`, conflictAction: 'uniquify' });
-    note('Файл сохраняется в Загрузки/yxo');
+    await chrome.downloads.download({ url, filename: `YXO/${name}`, conflictAction: 'uniquify' });
+    note('Файл сохраняется в Загрузки/YXO');
   } catch (error) {
     note(`Не удалось сохранить файл: ${error.message}`);
   } finally {
@@ -313,7 +314,7 @@ $('save').addEventListener('click', async () => {
 });
 
 // Перетаскивание самой волны: наружу уходит WAV
-const NEED_HELPER = 'Чтобы тянуть в DAW, один раз запусти install.cmd из папки yxo. В папку можно и без него.';
+const NEED_HELPER = 'Чтобы тянуть в DAW, один раз запусти install.cmd из папки YXO. В папку можно и без него.';
 
 /** Кнопку мыши могли отпустить до того, как помощник подхватил файл. Это не клик. */
 function ignoreClick() {
@@ -340,7 +341,10 @@ $('grab').addEventListener('dragend', (event) => { if (event.dataTransfer.dropEf
 $('grab').addEventListener('pointerdown', helper.connect); // помощник могли только что установить
 
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') hideHistory();
+  if (event.key === 'Escape') {
+    hideHistory();
+    about.hide();
+  }
   if (event.code === 'Space' && document.body.dataset.view === 'editor' && !event.target.closest('button, input')) {
     event.preventDefault();
     $('play').click();
@@ -352,5 +356,6 @@ document.addEventListener('keydown', (event) => {
 for (const node of document.querySelectorAll('[data-lens]')) refract(node);
 await refreshTab();
 if (await hasRecorder()) setState(await send('state'));
+about.setup(() => state.status !== 'idle');
 if (state.status === 'idle' && (await recoverRecordings())) note('Прошлая запись оборвалась. Сохранил всё, что успело записаться');
 $('ready-history').parentElement.classList.toggle('empty', !(await listRecordings()).length);

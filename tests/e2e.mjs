@@ -157,12 +157,15 @@ try {
       await panel.setViewport({ width: 400, height: 860, deviceScaleFactor: 2 });
       // Настоящий помощник здесь не нужен: вместо него запись всего, что ему сказали
       await panel.evaluateOnNewDocument(() => {
-        window.helper = { installed: false, said: [] };
+        window.helper = { installed: localStorage.testHelper === '1', said: [] };
+        localStorage.updateCheck ??= JSON.stringify({ at: Date.now(), version: '0.0.1' }); // в GitHub не ходим
+        chrome.runtime.reload = () => { window.helper.reloaded = true; };
         chrome.runtime.connectNative = () => {
           const event = () => ({ calls: [], addListener(f) { this.calls.push(f); } });
           const port = { onMessage: event(), onDisconnect: event(), postMessage: (m) => window.helper.said.push(m) };
           const { installed } = window.helper;
-          setTimeout(() => (installed ? port.onMessage : port.onDisconnect).calls.forEach((f) => f({ type: 'ready' })));
+          window.helper.answer = (m) => port.onMessage.calls.forEach((f) => f(m));
+          setTimeout(() => (installed ? port.onMessage : port.onDisconnect).calls.forEach((f) => f({ type: 'ready', canUpdate: true })));
           return port;
         };
       });
@@ -356,10 +359,49 @@ try {
   await (await (await opened).page()).close();
   await beat.bringToFront();
   const [command] = await worker.evaluate(() => chrome.commands.getAll());
-  assert.equal(command.shortcut, 'Alt+Y');
+  assert.equal(command.shortcut, 'Alt+T');
   console.log('ссылка и горячая клавиша: ок');
 
+  const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+  // «О расширении»: ссылки и обновление. Ответ GitHub подменён, сеть не нужна
+  const about = async (version, installed) => {
+    await panel.evaluate((v, i) => {
+      localStorage.updateCheck = JSON.stringify({ at: Date.now(), version: v });
+      localStorage.testHelper = i ? '1' : '';
+    }, version, installed);
+    await panel.reload();
+  };
+  await about('99.0.0', false);
+  await panel.waitForSelector('#info.news');
+  await click('#info');
+  assert.deepEqual(await panel.$$eval('#about a', (all) => all.map((a) => a.href)), ['https://github.com/dimalebedeff/yxo', 'https://t.me/dimalebedeff']);
+  assert.equal(await text('#update'), 'Скачать 99.0.0', 'без помощника только страница загрузки');
+  await about('99.0.0', true);
+  await panel.waitForSelector('#info.news');
+  await sleep(200);
+  await click('#info');
+  assert.equal(await text('#update'), 'Обновить до 99.0.0');
+  await shot('about');
+  await click('#update');
+  const asked = await panel.evaluate(() => window.helper.said.at(-1));
+  assert.deepEqual(asked, { type: 'update', version: '99.0.0', current: manifest.version });
+  await panel.evaluate(() => window.helper.answer({ type: 'error', text: 'Не скачалось' }));
+  await panel.waitForFunction(() => document.getElementById('update-state').textContent === 'Не скачалось');
+  await click('#update');
+  await panel.evaluate(() => window.helper.answer({ type: 'updated' }));
+  await panel.waitForFunction(() => window.helper.reloaded);
+  await about('0.0.1', false);
+  await panel.waitForFunction(() => document.getElementById('update-state').textContent === 'Последняя версия');
+  assert.equal(await panel.$eval('#info', (e) => e.classList.contains('news')), false);
+  await click('#ready-history');
+  await panel.waitForFunction(() => !document.getElementById('history').hidden);
+  await click('#history .open');
+  await openedTitle('Бит для проверки волны');
+  console.log('о расширении: ок');
+
+
   console.log('темп и тональность:', await text('#bpm'), await text('#key'));
+  await sleep(500);
   await shot('edit');
 
   // Темп и тональность стоят в начале имени, даже если сохранить до конца расчёта

@@ -1,27 +1,32 @@
-// Связь с помощником helper/yxo-drag.cs: он перетаскивает настоящий файл, который принимают DAW.
+// Связь с помощником helper/yxo-drag.cs: он перетаскивает настоящий файл, который принимают DAW, и обновляет расширение.
 // Без него остаётся перетаскивание самого Chrome, а оно работает только с папками.
 const HOST = 'com.yxo.drag';
 const PART = 3 * 2 ** 20; // байт в одном сообщении
 
 let port = null;
 let ready = false;
+let updates = false;
+let updating = null; // { resolve, reject }, пока идёт обновление
 let report = () => {};
 
 export const available = () => ready;
+export const canUpdate = () => updates;
 export const onError = (callback) => { report = callback; };
 
 export function connect() {
   if (port) return;
   const mine = chrome.runtime.connectNative(HOST);
   port = mine;
-  mine.onMessage.addListener(({ type, text }) => {
-    if (type === 'ready') ready = true;
-    if (type === 'error') report(text);
+  mine.onMessage.addListener(({ type, text, canUpdate: can }) => {
+    if (type === 'ready') [ready, updates] = [true, Boolean(can)];
+    if (type === 'updated') updating?.resolve();
+    if (type === 'error') (updating?.reject ?? report)(updating ? new Error(text) : text);
   });
   mine.onDisconnect.addListener(() => {
     void chrome.runtime.lastError; // помощник не установлен: это не ошибка
     port = null;
-    ready = false;
+    ready = updates = false;
+    updating?.reject(new Error('Помощник закрылся. Запусти install.cmd в папке YXO'));
   });
 }
 
@@ -31,6 +36,18 @@ const base64 = (blob) => new Promise((resolve, reject) => {
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(blob);
 });
+
+/** Ставит новую версию поверх текущей. После этого расширение надо перезапустить. */
+export async function update(version, current) {
+  try {
+    await new Promise((resolve, reject) => {
+      updating = { resolve, reject };
+      port.postMessage({ type: 'update', version, current });
+    });
+  } finally {
+    updating = null;
+  }
+}
 
 /** Передаёт файл (Promise) помощнику, пока кнопка мыши зажата. Дальше его тянет он. */
 export async function start(file) {

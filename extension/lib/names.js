@@ -44,3 +44,13 @@ export function parseTime(text) {
   const match = text.trim().replace(',', '.').match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
   return match ? Number(match[1] ?? 0) * 60 + Number(match[2]) : null;
 }
+
+/** Новее ли версия b, чем a: 0.10.0 новее 0.9.1. */
+export function isNewer(a, b) {
+  const [x, y] = [a, b].map((version) => version.split('.').map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const step = (y[i] ?? 0) - (x[i] ?? 0);
+    if (step) return step > 0;
+  }
+  return false;
+}
