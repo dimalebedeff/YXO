@@ -63,7 +63,7 @@ test('громкость: нормализация, защита от перег
 
 test('готовый сэмпл: точная длина, края в нуле, исходник цел', () => {
   const ch = [burst(1000, 0, 1000, 2), burst(1000, 0, 1000, 1)];
-  const [l, r] = render(ch, 48000, 100, 600, false);
+  const [l, r] = render(ch, 48000, 100, 600);
   assert.equal(l.length, 500);
   assert.deepEqual([l[0], l[499], l[250], r[250]], [0, 0, 1, 0.5]);
   assert.equal(ch[0][100], 2);
@@ -158,4 +158,13 @@ test('точность по скорости мыши', () => {
   for (let t = 40; t < 800; t += 40) assert.equal(slow(1, t), 0.1); // 25 px/с
   assert.ok(slow(3, 776) < 1, 'разгон без скачка');
   assert.equal([792, 808, 824, 840, 856].map((t) => slow(10, t)).at(-1), 1);
+});
+
+test('реверс', () => {
+  const data = Float32Array.from({ length: 48000 }, (_, i) => i / 48000);
+  const [out] = render([data, data], 48000, 1000, 2000, { reverse: true });
+  assert.equal(out.length, 1000);
+  assert.equal(out[100], data[1899]);
+  assert.equal(data[1500], Math.fround(1500 / 48000), 'запись не тронута');
+  assert.equal(label({ title: 'Loop', createdAt: new Date(2026, 0, 2, 3, 4).getTime(), reverse: true }), '2026-01-02 03-04 Loop reverse');
 });

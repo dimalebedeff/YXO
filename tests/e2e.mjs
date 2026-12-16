@@ -92,6 +92,7 @@ try {
 
   let panel;
   const click = (sel) => panel.evaluate((x) => document.querySelector(x).click(), sel);
+  const stored = () => panel.evaluate(async () => (await (await import('/lib/store.js')).listRecordings()).length);
   // Новая запись только открывает стартовый экран
   const fresh = async () => {
     if ((await panel.evaluate(() => document.body.dataset.view)) !== 'editor') return;
@@ -320,12 +321,50 @@ try {
   await click('#record');
   await openedTitle('Бит для проверки волны');
   await panel.waitForFunction(() => document.getElementById('bpm').textContent === '95 BPM');
+  // Обрезка и реверс возвращаются при повторном открытии
+  await type('#start', '0:01.000');
+  await type('#end', '0:02.000');
+  const plain = readFileSync(join(out, await save()));
+  await click('#reverse');
+  const backName = await save();
+  const back = readFileSync(join(out, backName));
+  assert.match(backName, /reverse\.wav$/);
+  const last = (plain.length - 44) / 6 - 1;
+  for (const i of [5000, 20000, 30000]) assert.equal(back.readIntLE(44 + i * 6, 3), plain.readIntLE(44 + (last - i) * 6, 3), 'задом наперёд');
+  await shot('reverse');
+  await click('#history-open');
+  await panel.waitForFunction(() => !document.getElementById('history').hidden);
+  await panel.evaluate(() => document.querySelectorAll('#history .open')[1].click());
+  await panel.waitForFunction(() => document.getElementById('title').value !== 'Бит для проверки волны');
+  assert.equal(await panel.$eval('#reverse', (e) => e.getAttribute('aria-pressed')), 'false');
+  await click('#history-open');
+  await panel.waitForFunction(() => !document.getElementById('history').hidden);
+  await click('#history .open');
+  await openedTitle('Бит для проверки волны');
+  assert.deepEqual([await seconds('#start'), await seconds('#end')], [1, 2], 'обрезка на месте');
+  assert.equal(await panel.$eval('#reverse', (e) => e.getAttribute('aria-pressed')), 'true');
+  await click('#play');
+  await click('#reverse');
+  await panel.evaluate(() => document.getElementById('stage').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click('#trim');
+  await panel.waitForFunction(() => document.getElementById('bpm').textContent === '95 BPM');
+  console.log('обрезка и реверс запоминаются: ок');
+
+  // Ссылка на страницу, откуда записан звук
+  const opened = browser.waitForTarget((t) => t.url() === `${base}/beat` && t !== beat.target(), { timeout: 5000 });
+  await click('#origin');
+  await (await (await opened).page()).close();
+  await beat.bringToFront();
+  const [command] = await worker.evaluate(() => chrome.commands.getAll());
+  assert.equal(command.shortcut, 'Alt+Y');
+  console.log('ссылка и горячая клавиша: ок');
+
   console.log('темп и тональность:', await text('#bpm'), await text('#key'));
   await shot('edit');
 
   // Темп и тональность стоят в начале имени, даже если сохранить до конца расчёта
   await click('#trim');
-  const inName = (await save()).slice(4, -4);
+  const inName = (await save()).slice(4, -4).replace(/ \(\d+\)$/, '');
   const short = (await text('#key')).replace(' minor', 'm').replace(' major', 'maj');
   assert.ok(inName.endsWith(` 95bpm ${short} Бит для проверки волны`), inName);
   const inList = async () => {
@@ -413,9 +452,20 @@ try {
   await fresh();
   await click('#record');
   await panel.waitForFunction(() => /Сейчас тишина/.test(document.getElementById('note').textContent), { timeout: 8000 });
+  const had = await stored();
   await page.close();
-  await openedTitle('Тишина');
-  console.log('закрытие вкладки и предупреждение о тишине: ок');
+  await panel.waitForFunction(() => /полная тишина/.test(document.getElementById('note').textContent));
+  assert.equal(await stored(), had, 'тишина не сохранилась');
+  assert.equal(await panel.evaluate(() => document.body.dataset.view), 'live');
+  console.log('тишина: ок');
+
+  // Вкладку со звуком закрыли во время записи: записанное сохранилось
+  const closing = await browser.newPage();
+  await closing.goto(`${base}/webaudio`);
+  await record(closing, 'Web Audio', 1500);
+  await closing.close();
+  await openedTitle('Web Audio');
+  console.log('закрытие вкладки: ок');
 
   // Обрыв посреди записи: убиваем документ записи и открываем панель заново.
   const crash = await browser.newPage();
@@ -436,6 +486,8 @@ try {
   // Хранится не больше десяти записей, вместе со звуком
   const kept = await panel.evaluate(async () => {
     const store = await import('/lib/store.js');
+    const pin = (await store.listRecordings())[0].id;
+    await store.updateRecording(pin, { pinned: true });
     for (let i = 0; i < 12; i++) {
       const id = await store.createRecording({ title: `t${i}`, createdAt: Date.now(), sampleRate: 48000 });
       await store.addChunk(id, 0, { pcm: new Float32Array(96000), spectrum: new Float32Array(9000) });
@@ -444,10 +496,13 @@ try {
     const db = await new Promise((r) => { const q = indexedDB.open('yxo'); q.onsuccess = () => r(q.result); });
     const chunks = await new Promise((r) => { const q = db.transaction('chunks').objectStore('chunks').count(); q.onsuccess = () => r(q.result); });
     const list = await store.listRecordings();
-    return { count: list.length, first: list[0].title, chunks };
+    const pinned = list.find((r) => r.id === pin);
+    const own = await new Promise((r) => { const q = db.transaction('chunks').objectStore('chunks').count(IDBKeyRange.bound([pin, 0], [pin, Infinity])); q.onsuccess = () => r(q.result); });
+    await store.removeRecording(pin);
+    return { count: list.length, first: list[0].title, pinned: pinned?.pinned, chunks: chunks - own };
   });
-  assert.deepEqual(kept, { count: 10, first: 't11', chunks: 10 });
-  console.log('десять последних: ок');
+  assert.deepEqual(kept, { count: 11, first: 't11', pinned: true, chunks: 10 });
+  console.log('десять последних и закреплённая: ок');
 
   // Удаление в два клика. Открытая запись закрывается вместе с удалением
   const rows = () => panel.$$eval('#history .name', (all) => all.map((e) => e.textContent));

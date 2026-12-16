@@ -1,6 +1,6 @@
 // Запись живёт здесь, а не в панели: панель можно закрыть, и ни запись, ни звук вкладки не прервутся.
 import { createAnalyser } from './lib/spectrum.js';
-import { addChunk, createRecording, finishRecording, join } from './lib/store.js';
+import { addChunk, createRecording, finishRecording, isSilent, join, removeRecording } from './lib/store.js';
 
 const MAX_SECONDS = 30 * 60;
 const events = new BroadcastChannel('yxo');
@@ -19,7 +19,7 @@ function setStatus(next) {
   events.postMessage({ type: 'state', ...snapshot() });
 }
 
-async function start({ streamId, title }) {
+async function start({ streamId, title, url }) {
   if (status !== 'idle') throw new Error('Запись уже идёт.');
   status = 'starting';
   let stream;
@@ -33,7 +33,7 @@ async function start({ streamId, title }) {
     await context.audioWorklet.addModule('recorder-worklet.js');
     await context.resume();
     const { sampleRate } = context;
-    const id = await createRecording({ title, createdAt: Date.now(), sampleRate });
+    const id = await createRecording({ title, url, createdAt: Date.now(), sampleRate });
 
     const source = context.createMediaStreamSource(stream);
     const recorder = new AudioWorkletNode(context, 'yxo-recorder', {
@@ -45,6 +45,7 @@ async function start({ streamId, title }) {
       id, title, stream, context, recorder, sampleRate,
       analyse: createAnalyser(sampleRate),
       frames: 0,
+      peak: 0,
       pending: { pcm: [], spectrum: [], frames: 0 },
       chunks: 0,
       savedFrames: 0,
@@ -77,6 +78,7 @@ function onChunk(current, { left, right }) {
   for (let i = 0; i < left.length; i++) {
     pcm[i * 2] = left[i];
     pcm[i * 2 + 1] = right[i];
+    current.peak = Math.max(current.peak, Math.abs(left[i]), Math.abs(right[i]));
   }
   const { pending } = current;
   pending.pcm.push(pcm);
@@ -120,7 +122,10 @@ async function stop() {
     await current.context.close();
     save(current);
     await current.saving;
-    if (current.savedFrames) {
+    if (isSilent(current.peak)) {
+      await removeRecording(current.id);
+      events.postMessage({ type: 'silent' });
+    } else if (current.savedFrames) {
       await finishRecording(current.id, current.savedFrames / current.sampleRate);
       events.postMessage({ type: 'saved', id: current.id });
     }

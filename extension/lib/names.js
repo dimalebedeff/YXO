@@ -16,7 +16,7 @@ const shortKey = (key) => key?.replace(' minor', 'm').replace(' major', 'maj');
  * Имя записи, одно и то же в списке и у файла: «2026-12-17 00-03 95bpm F#m Название». Неизвестное пропускается.
  * Символы, которые не примут Windows и chrome.downloads, убраны.
  */
-export function label({ title, createdAt, bpm, key }) {
+export function label({ title, createdAt, bpm, key, reverse }) {
   const clean = songTitle(title)
     .replace(/[\\/:*?"<>|~%]/g, ' ')
     .replace(/\p{C}/gu, '')
@@ -25,7 +25,7 @@ export function label({ title, createdAt, bpm, key }) {
   const date = new Date(createdAt);
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   const time = `${pad(date.getHours())}-${pad(date.getMinutes())}`;
-  return [day, time, bpm && `${bpm}bpm`, shortKey(key), base].filter(Boolean).join(' ');
+  return [day, time, bpm && `${bpm}bpm`, shortKey(key), base, reverse && 'reverse'].filter(Boolean).join(' ');
 }
 
 export function clock(seconds) {

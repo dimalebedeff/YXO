@@ -36,12 +36,13 @@ export function gainFor(peak, normalize) {
 }
 
 /** Готовый сэмпл: вырезка, громкость и микрофейды, чтобы края не щёлкали. Длина не меняется. */
-export function render(channels, sampleRate, from, to, normalize) {
+export function render(channels, sampleRate, from, to, { normalize = false, reverse = false } = {}) {
   const gain = gainFor(peakOf(channels, from, to), normalize);
   const length = to - from;
   const fade = Math.min(Math.round(sampleRate * FADE_SECONDS), length >> 1);
   return channels.map((data) => {
     const out = data.slice(from, to);
+    if (reverse) out.reverse();
     if (gain !== 1) for (let i = 0; i < length; i++) out[i] *= gain;
     for (let i = 0; i < fade; i++) {
       out[i] *= i / fade;

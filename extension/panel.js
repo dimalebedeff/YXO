@@ -4,13 +4,14 @@ import * as editor from './editor.js';
 import * as live from './live.js';
 import { refract } from './lib/glass.js';
 import { clock, label, songTitle } from './lib/names.js';
-import { listRecordings, recoverRecordings, removeRecording } from './lib/store.js';
+import { listRecordings, recoverRecordings, removeRecording, updateRecording } from './lib/store.js';
 
 const $ = (id) => document.getElementById(id);
 const events = new BroadcastChannel('yxo');
 
 const NEED_CLICK = 'Нажми иконку yxo на панели Chrome, чтобы разрешить запись этой вкладки.';
 const SILENCE = 'Сейчас тишина. Проверь, что на вкладке играет звук.';
+const SILENT = 'Записалась полная тишина, сохранять нечего. Возможно, сайт запрещает запись.';
 const SILENCE_SECONDS = 3;
 
 let state = { status: 'idle' };
@@ -104,7 +105,7 @@ async function start() {
     }
     // Идентификатор живёт несколько секунд, поэтому берём его последним.
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: target.id });
-    await send('start', { streamId, title: target.title });
+    await send('start', { streamId, title: target.title, url: /^https?:/.test(target.url) ? target.url : undefined });
   } catch (error) {
     setState({ status: 'idle' });
     note(explain(error));
@@ -152,6 +153,8 @@ events.onmessage = ({ data }) => {
     onAudio(data);
   } else if (data.type === 'saved') {
     openSaved(data.id);
+  } else if (data.type === 'silent') {
+    note(SILENT);
   } else if (data.type === 'error') {
     note(data.text);
   }
@@ -183,6 +186,27 @@ async function openSaved(id) {
   const recordings = await listRecordings();
   $('ready-history').parentElement.classList.remove('empty');
   await openRecording(recordings.find((recording) => recording.id === id));
+}
+
+/** Закреплённую запись не вытеснят новые. */
+function pinButton(recording) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'pin';
+  button.innerHTML = '<svg aria-hidden="true"><use href="#i-pin"/></svg>';
+  button.setAttribute('aria-label', `Закрепить запись ${label(recording)}`);
+  const show = () => {
+    button.setAttribute('aria-pressed', Boolean(recording.pinned));
+    button.title = recording.pinned ? 'Закреплена: новые записи её не вытеснят' : 'Закрепить, чтобы новые записи её не вытеснили';
+  };
+  show();
+  button.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    recording.pinned = !recording.pinned;
+    show();
+    await updateRecording(recording.id, { pinned: recording.pinned });
+  });
+  return button;
 }
 
 /** Удаление в два клика: вернуть запись нельзя. Увёл мышь или фокус, и кнопка снова обычная. */
@@ -227,15 +251,16 @@ async function showHistory() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'open';
-    button.innerHTML = '<svg aria-hidden="true"><use href="#i-play"/></svg><span class="name"></span><span class="time"></span>';
+    button.innerHTML = '<svg aria-hidden="true"><use href="#i-play"/></svg><span class="text"><span class="name"></span><span class="meta"></span></span>';
     button.querySelector('.name').textContent = label(recording);
-    button.querySelector('.time').textContent = clock(recording.seconds);
+    const site = recording.url && new URL(recording.url).hostname.replace(/^www\./, '');
+    button.querySelector('.meta').textContent = [clock(recording.seconds), site].filter(Boolean).join(' · ');
     button.setAttribute('aria-current', editing && recording.id === editor.current()?.id);
     button.addEventListener('click', async () => {
       hideHistory();
       if (await openRecording(recording)) editor.play();
     });
-    row.append(button, deleteButton(recording));
+    row.append(button, pinButton(recording), deleteButton(recording));
     return row;
   }));
   $('history').hidden = false;
@@ -265,6 +290,8 @@ $('title').addEventListener('change', async () => {
   await editor.rename(title);
 });
 $('title').addEventListener('keydown', (event) => { if (event.key === 'Enter') $('title').blur(); });
+
+$('origin').addEventListener('click', () => chrome.tabs.create({ url: editor.current().url }));
 
 $('trim').addEventListener('click', () => {
   const seconds = editor.trim();

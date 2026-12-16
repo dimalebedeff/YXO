@@ -1,11 +1,15 @@
 // Хранилище записей. Звук пишется кусками прямо во время записи, поэтому при падении Chrome пропадёт
 // не больше последней секунды с небольшим.
 //
-// recordings: { id, title, createdAt, sampleRate, seconds, done }
+// recordings: { id, title, url, createdAt, sampleRate, seconds, done, pinned,
+//               start, end (обрезка в сэмплах), reverse, bpm, key, factor }
 // chunks, ключ [id записи, номер]: { pcm: Float32Array (левый и правый чередуются), spectrum: Float32Array }
 import { createAnalyser } from './spectrum.js';
 
-const KEEP = 10;
+const KEEP = 10; // закреплённые не в счёт
+const SILENCE = 0.0001; // -80 dBFS: тише этого записи нет
+
+export const isSilent = (peak) => peak < SILENCE;
 
 const wrap = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -45,7 +49,7 @@ export const createRecording = (data) =>
 export const addChunk = (id, index, chunk) =>
   change('chunks', (tx) => wrap(tx.objectStore('chunks').add(chunk, [id, index])));
 
-/** Меняет поля записи: название, темп, тональность. */
+/** Меняет поля записи. */
 export const updateRecording = (id, changes) => change('recordings', async (tx) => {
   const store = tx.objectStore('recordings');
   const old = await wrap(store.get(id));
@@ -57,13 +61,13 @@ export const removeRecording = (id) => change(['recordings', 'chunks'], async (t
   tx.objectStore('chunks').delete(chunksOf(id));
 });
 
-/** Помечает запись готовой и удаляет самые старые сверх KEEP. */
+/** Помечает запись готовой и удаляет самые старые из незакреплённых сверх KEEP. */
 export const finishRecording = (id, seconds) => change(['recordings', 'chunks'], async (tx) => {
   const store = tx.objectStore('recordings');
   store.put({ ...(await wrap(store.get(id))), seconds, done: true });
-  for (const old of (await wrap(store.getAllKeys())).slice(0, -KEEP)) {
-    store.delete(old);
-    tx.objectStore('chunks').delete(chunksOf(old));
+  for (const old of (await wrap(store.getAll())).filter((r) => !r.pinned).slice(0, -KEEP)) {
+    store.delete(old.id);
+    tx.objectStore('chunks').delete(chunksOf(old.id));
   }
 });
 
@@ -79,8 +83,12 @@ export async function recoverRecordings() {
   let recovered = 0;
   for (const { id, sampleRate } of (await allRecordings()).filter((r) => r.done === false)) {
     let frames = 0;
-    await eachChunk(id, ({ pcm }) => { frames += pcm.length / 2; });
-    if (frames) {
+    let peak = 0;
+    await eachChunk(id, ({ pcm }) => {
+      frames += pcm.length / 2;
+      for (const x of pcm) peak = Math.max(peak, Math.abs(x));
+    });
+    if (frames && !isSilent(peak)) {
       await finishRecording(id, frames / sampleRate);
       recovered++;
     } else {

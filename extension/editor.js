@@ -53,14 +53,20 @@ export async function load(recording) {
     realGain: fill(peakOf(channels, 0, length)),
   };
   $('title').value = songTitle(recording.title);
-  music.open(recording, (found) => {
-    Object.assign(recording, found);
-    updateRecording(recording.id, found).catch(console.error);
-  });
-  const [start, end] = trimSilence(channels, rate, 0, take.length);
+  music.open(recording, remember);
+  $('reverse').setAttribute('aria-pressed', Boolean(recording.reverse));
+  $('origin').hidden = !recording.url;
+  // Запись открывается с той обрезкой, с которой её оставили
+  const [start, end] = recording.end ? [recording.start, recording.end] : trimSilence(channels, rate, 0, take.length);
   select(start, end);
   const margin = (end - start) * MARGIN;
   look(start - margin, end + margin);
+}
+
+/** Сохраняет правку вместе с записью. */
+function remember(changes) {
+  Object.assign(take.recording, changes);
+  updateRecording(take.recording.id, changes).catch(console.error);
 }
 
 // --- Выделение и вид ---
@@ -83,6 +89,7 @@ function moveEdge(edge, at) {
 /** Окончательное изменение: старый файл не годится, а если звук играет, он начинается заново с новым куском. */
 function commit() {
   dropFile();
+  remember(selection);
   music.analyse(take.channels, take.rate, selection.start, selection.end);
   repaint();
   if (player) play();
@@ -117,9 +124,9 @@ const eventX = (event) => event.clientX - stage.getBoundingClientRect().left;
 
 export function play(offset = 0) {
   stop();
-  const { rate, channels } = take;
+  const { rate } = take;
   const context = new AudioContext({ sampleRate: rate });
-  const data = render(channels, rate, selection.start, selection.end, options.normalize);
+  const data = rendered();
   const buffer = context.createBuffer(2, data[0].length, rate);
   data.forEach((channel, i) => buffer.copyToChannel(channel, i));
   const source = context.createBufferSource();
@@ -150,7 +157,7 @@ function followPlayhead() {
   if (!player) return;
   const t = player.offset + player.context.currentTime - player.startedAt;
   const inside = options.loop ? t % player.seconds : Math.min(t, player.seconds);
-  const x = toX(selection.start + inside * take.rate);
+  const x = toX(take.recording.reverse ? selection.end - inside * take.rate : selection.start + inside * take.rate);
   $('playhead').style.translate = `${x}px`;
   $('playhead').style.opacity = x < 0 || x > stage.clientWidth ? 0 : 1;
   requestAnimationFrame(followPlayhead);
@@ -213,6 +220,8 @@ function paintSeam() {
   drawWave(g, take.wave, { ...same, x: half, width: width - half, start: selection.start });
   g.fillStyle = '#fff3de';
   g.fillRect(half, 0, 1, height);
+  // Отражённый стык это ровно стык звука задом наперёд
+  $('seam').querySelector('canvas').style.scale = take.recording.reverse ? '-1 1' : '';
 }
 
 function place() {
@@ -345,7 +354,9 @@ stage.addEventListener('pointerup', () => {
   repaint();
 });
 $('grab').addEventListener('click', (event) => {
-  if (!event.shiftKey) play((toSample(eventX(event)) - selection.start) / take.rate);
+  if (event.shiftKey) return;
+  const at = toSample(eventX(event));
+  play((take.recording.reverse ? selection.end - at : at - selection.start) / take.rate);
 });
 stage.addEventListener('pointercancel', () => {
   endDrag();
@@ -450,6 +461,12 @@ toggle('loop', () => {
 });
 toggle('normalize', commit);
 
+$('reverse').addEventListener('click', () => {
+  remember({ reverse: !take.recording.reverse });
+  $('reverse').setAttribute('aria-pressed', take.recording.reverse);
+  commit();
+});
+
 $('play').addEventListener('click', () => (player ? stop() : play()));
 
 /** Возвращает, сколько секунд тишины срезано. */
@@ -478,7 +495,8 @@ function dropFile() {
   ready = null;
 }
 
-const rendered = () => render(take.channels, take.rate, selection.start, selection.end, options.normalize);
+const rendered = () => render(take.channels, take.rate, selection.start, selection.end,
+  { normalize: options.normalize, reverse: take.recording.reverse });
 
 const packed = (blob) => ({ blob, url: URL.createObjectURL(blob) });
 
@@ -521,6 +539,7 @@ export function thumbnail() {
   canvas.height = Math.round(48 * scale);
   const g = canvas.getContext('2d');
   const { width, height } = canvas;
+  if (take.recording.reverse) g.setTransform(-1, 0, 0, 1, width, 0);
   drawWave(g, take.wave, {
     width, height, scale, rate: take.rate, gain: take.gain, plain: true,
     start: selection.start, step: (selection.end - selection.start) / width,
