@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>yxo</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <header>
+    <h1>yxo</h1>
+    <output id="clock">00:00.0</output>
+  </header>
+
+  <section class="source" aria-live="polite">
+    <p id="source-label" class="label">Вкладка</p>
+    <p id="source"></p>
+  </section>
+
+  <canvas id="scope" aria-hidden="true"></canvas>
+
+  <button id="record" type="button">Старт</button>
+  <p id="note" role="status"></p>
+
+  <section id="last" hidden>
+    <p class="label">Последняя запись</p>
+    <p id="last-title"></p>
+    <div class="player">
+      <button id="play" type="button">Слушать</button>
+      <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Позиция">
+      <span id="last-time"></span>
+    </div>
+    <button id="save" type="button">Сохранить WAV</button>
+  </section>
+  <audio id="audio"></audio>
+</body>
+</html>
