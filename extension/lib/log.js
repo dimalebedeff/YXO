@@ -1,6 +1,7 @@
-// Журнал для отладки. Живёт в IndexedDB: она есть и у панели, и у записи, и у фонового скрипта.
+// Журнал для отладки: файл yxo.log в папке YXO. Писать файлы умеет только помощник, а он работает, пока открыта панель.
+// Поэтому строки копятся в IndexedDB (она есть и у записи, и у фонового скрипта), а панель их передаёт.
 // Названия и адреса страниц сюда не пишем, только сайт: журнал отправляют другому человеку.
-const KEEP = 3000; // строк
+const KEEP = 3000; // строк без помощника
 const source = self.document ? location.pathname.slice(1, -5) : 'background';
 
 const opened = new Promise((resolve, reject) => {
@@ -22,24 +23,21 @@ export async function log(event, data) {
   } catch { /* без журнала */ }
 }
 
-/** Журнал целиком, текстом. */
-export async function dump() {
-  const store = (await opened).transaction('lines').objectStore('lines');
+/** Забирает накопленные строки. Их отдают помощнику, он пишет файл. */
+export async function take() {
+  const store = (await opened).transaction('lines', 'readwrite').objectStore('lines');
   const lines = await new Promise((resolve, reject) => {
     const request = store.getAll();
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      if (request.result.length) store.clear();
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error);
   });
-  const { quota, usage } = await navigator.storage.estimate();
-  const mb = (bytes) => `${Math.round(bytes / 2 ** 20)} МБ`;
-  return [
-    `YXO ${chrome.runtime.getManifest().version}`,
-    navigator.userAgent,
-    `Место: занято ${mb(usage)} из ${mb(quota)}`,
-    '',
-    ...lines.map((l) => [new Date(l.at).toLocaleString('sv'), String(l.at % 1000).padStart(3, '0'), l.source, l.event,
-      l.data === undefined ? '' : typeof l.data === 'string' ? l.data : JSON.stringify(l.data)].join(' ').trim()),
-  ].join('\r\n');
+  return lines.map((l) => [
+    `${new Date(l.at).toLocaleString('sv')}.${String(l.at % 1000).padStart(3, '0')}`, `[${l.source}]`, l.event,
+    l.data === undefined ? '' : typeof l.data === 'string' ? l.data : JSON.stringify(l.data),
+  ].join(' ').trimEnd());
 }
 
 export const site = (url) => { try { return new URL(url).hostname; } catch { return undefined; } };

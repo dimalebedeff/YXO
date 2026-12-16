@@ -14,7 +14,7 @@ $known = @($manifest, (Join-Path $PSScriptRoot 'com.yxo.drag.json')) | Where-Obj
 # До версии 0.8.0 помощник лежал рядом с этим файлом
 Remove-Item (Join-Path $PSScriptRoot 'yxo-drag.exe'), (Join-Path $PSScriptRoot 'com.yxo.drag.json') -ErrorAction SilentlyContinue
 
-$place = Join-Path $home_ 'folder.txt' # по нему помощник находит папку, которую надо обновить
+$place = Join-Path $home_ 'folder.txt' # по нему помощник находит папку YXO: там он пишет журнал и ставит обновления
 
 if ($Remove) {
     # Работающий помощник держит свой файл открытым
@@ -51,9 +51,7 @@ if ($public) {
     $id = Get-Id ([Text.Encoding]::Unicode.GetBytes($folder.Substring(0, 1).ToUpper() + $folder.Substring(1)))
 }
 
-# Сам обновляется только выпуск с GitHub: в нём есть ключ. Исходники обновляют через git
-if ($public) { [IO.File]::WriteAllText($place, (Split-Path $folder)) }
-else { Remove-Item $place -ErrorAction SilentlyContinue }
+[IO.File]::WriteAllText($place, (Split-Path $folder))
 
 $json = @{
     name = 'com.yxo.drag'
@@ -68,7 +66,7 @@ New-Item $key -Force | Out-Null
 Set-Item $key $manifest
 
 Write-Host ''
-Write-Host 'Помощник установлен: он перетаскивает в DAW и обновляет расширение.' -ForegroundColor Green
+Write-Host 'Помощник установлен: он перетаскивает в DAW, обновляет расширение и пишет журнал yxo.log.' -ForegroundColor Green
 Write-Host ''
 Write-Host 'Если расширения YXO в Chrome ещё нет:'
 Write-Host '  1. Открой в Chrome страницу chrome://extensions и включи «Режим разработчика» справа сверху.'

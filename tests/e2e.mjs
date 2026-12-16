@@ -158,15 +158,16 @@ try {
       await panel.setViewport({ width: 400, height: 860, deviceScaleFactor: 2 });
       // Настоящий помощник здесь не нужен: вместо него запись всего, что ему сказали
       await panel.evaluateOnNewDocument(() => {
-        window.helper = { installed: localStorage.testHelper === '1', said: [] };
+        window.helper = { installed: localStorage.testHelper === '1', said: [], log: JSON.parse(sessionStorage.log ?? '[]') };
+        addEventListener('pagehide', () => { sessionStorage.log = JSON.stringify(window.helper.log); });
         localStorage.updateCheck ??= JSON.stringify({ at: Date.now(), version: '0.0.1' }); // в GitHub не ходим
         chrome.runtime.reload = () => { window.helper.reloaded = true; };
         chrome.runtime.connectNative = () => {
           const event = () => ({ calls: [], addListener(f) { this.calls.push(f); } });
-          const port = { onMessage: event(), onDisconnect: event(), postMessage: (m) => window.helper.said.push(m) };
+          const port = { onMessage: event(), onDisconnect: event(), postMessage: (m) => (m.type === 'log' ? window.helper.log.push(m.text) : window.helper.said.push(m)) };
           const { installed } = window.helper;
           window.helper.answer = (m) => port.onMessage.calls.forEach((f) => f(m));
-          setTimeout(() => (installed ? port.onMessage : port.onDisconnect).calls.forEach((f) => f({ type: 'ready', canUpdate: true })));
+          setTimeout(() => (installed ? port.onMessage : port.onDisconnect).calls.forEach((f) => f({ type: 'ready', canUpdate: true, log: true })));
           return port;
         };
       });
@@ -393,11 +394,9 @@ try {
   await click('#update');
   await panel.evaluate(() => window.helper.answer({ type: 'updated' }));
   await panel.waitForFunction(() => window.helper.reloaded);
-  await click('#log');
-  await panel.waitForFunction(() => /yxo-log/.test(document.getElementById('update-state').textContent));
-  for (let i = 0; i < 50 && !existsSync(join(out, 'yxo', 'yxo-log.txt')); i++) await sleep(100);
-  const journal = readFileSync(join(out, 'yxo', 'yxo-log.txt'), 'utf8');
-  for (const part of ['background установка', 'panel панель открыта', 'offscreen запись', 'offscreen стоп', 'вкладка разрешена 127.0.0.1']) {
+  // Журнал панель сама передаёт помощнику
+  const journal = await panel.evaluate(() => window.helper.log.join('\n'));
+  for (const part of ['[background] установка', '[panel] панель открыта', '[offscreen] запись', '[offscreen] стоп', 'вкладка разрешена 127.0.0.1']) {
     assert.ok(journal.includes(part), `в логе нет «${part}»`);
   }
   assert.ok(!/Бит для проверки|\/beat/.test(journal), 'названий и адресов в логе нет');

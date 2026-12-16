@@ -1,6 +1,6 @@
 // Окно «О расширении»: ссылки, версия и обновление из релизов GitHub.
 import * as helper from './drag.js';
-import { dump, log } from './lib/log.js';
+import { log } from './lib/log.js';
 import { isNewer } from './lib/names.js';
 
 const REPO = 'dimalebedeff/yxo';
@@ -68,12 +68,6 @@ async function update() {
   }
 }
 
-async function saveLog() {
-  const url = URL.createObjectURL(new Blob(['\ufeff', await dump()], { type: 'text/plain' }));
-  await chrome.downloads.download({ url, filename: 'YXO/yxo-log.txt', conflictAction: 'overwrite' });
-  showState('Лог лежит в Загрузки/YXO, файл yxo-log.txt');
-}
-
 export function setup(isBusy) {
   busy = isBusy;
   $('version').textContent = current;
@@ -86,6 +80,5 @@ export function setup(isBusy) {
   });
   document.addEventListener('click', (event) => { if (!event.target.closest('#about')) hide(); });
   button.addEventListener('click', update);
-  $('log').addEventListener('click', saveLog);
   check().catch(() => {}); // без интернета просто не показываем обновление
 }

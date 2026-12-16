@@ -374,7 +374,14 @@ document.addEventListener('keydown', (event) => {
 // --- Запуск ---
 
 for (const node of document.querySelectorAll('[data-lens]')) refract(node);
-log('панель открыта', { version: chrome.runtime.getManifest().version, width: innerWidth, height: innerHeight });
+const { usage, quota } = await navigator.storage.estimate();
+log('панель открыта', {
+  version: chrome.runtime.getManifest().version,
+  chrome: navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1],
+  size: `${innerWidth}x${innerHeight}`,
+  usedMb: Math.round(usage / 2 ** 20),
+  freeMb: Math.round((quota - usage) / 2 ** 20),
+});
 await refreshTab();
 if (await hasRecorder()) setState(await send('state'));
 about.setup(() => state.status !== 'idle');

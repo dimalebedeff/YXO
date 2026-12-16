@@ -1,11 +1,13 @@
 // Связь с помощником helper/yxo-drag.cs: он перетаскивает настоящий файл, который принимают DAW, и обновляет расширение.
 // Без него остаётся перетаскивание самого Chrome, а оно работает только с папками.
-import { log } from './lib/log.js';
+import { log, take } from './lib/log.js';
 
 const HOST = 'com.yxo.drag';
 const PART = 3 * 2 ** 20; // байт в одном сообщении
+const LOG_EVERY = 3000; // мс
 
 let port = null;
+let logging = 0;
 let ready = false;
 let updates = false;
 let updating = null; // { resolve, reject }, пока идёт обновление
@@ -19,18 +21,30 @@ export function connect() {
   if (port) return;
   const mine = chrome.runtime.connectNative(HOST);
   port = mine;
-  mine.onMessage.addListener(({ type, text, canUpdate: can, dropped }) => {
+  mine.onMessage.addListener(({ type, text, canUpdate: can, log: writes, dropped }) => {
     log('помощник', { type, text, canUpdate: can, dropped });
-    if (type === 'ready') [ready, updates] = [true, Boolean(can)];
+    if (type === 'ready') {
+      [ready, updates] = [true, Boolean(can)];
+      if (writes) {
+        sendLog();
+        logging = setInterval(sendLog, LOG_EVERY);
+      }
+    }
     if (type === 'updated') updating?.resolve();
     if (type === 'error') (updating?.reject ?? report)(updating ? new Error(text) : text);
   });
   mine.onDisconnect.addListener(() => {
     log('помощник отключился', chrome.runtime.lastError?.message); // если он не установлен, это не ошибка
     port = null;
+    clearInterval(logging);
     ready = updates = false;
     updating?.reject(new Error('Помощник закрылся. Запусти install.cmd в папке YXO'));
   });
+}
+
+async function sendLog() {
+  const lines = await take();
+  if (lines.length) port?.postMessage({ type: 'log', text: lines.join('\r\n') });
 }
 
 const base64 = (blob) => new Promise((resolve, reject) => {

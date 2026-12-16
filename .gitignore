@@ -3,3 +3,4 @@ tests/out/
 dist/
 helper/*.exe
 helper/*.json
+yxo.log

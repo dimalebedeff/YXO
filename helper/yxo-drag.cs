@@ -1,4 +1,4 @@
-// Помощник YXO: перетаскивает файл в DAW и обновляет расширение.
+// Помощник YXO: перетаскивает файл в DAW, обновляет расширение и пишет журнал.
 //
 // Chrome не отдаёт файл другой программе, пока его тянут: Проводник забирает его
 // после броска, а DAW просит сразу и получает отказ. Поэтому настоящий WAV перетаскивает эта программа.
@@ -6,7 +6,8 @@
 // Запускает её сам Chrome (native messaging). Сообщения: 4 байта длины и JSON.
 //   от расширения: { type: "file", name } , затем { type: "data", data: base64 }..., затем { type: "drag" }
 //   или            { type: "update", version, current }, ответ { type: "updated" } или error
-//   обратно:       { type: "ready", canUpdate } и { type: "done", dropped: bool } или { type: "error", text }
+//   или            { type: "log", text }: строки в yxo.log
+//   обратно:       { type: "ready", canUpdate, log } и { type: "done", dropped: bool } или { type: "error", text }
 // Файл ложится в Загрузки\YXO и остаётся там, если его куда-то бросили: проект DAW ссылается на него.
 using System;
 using System.Collections.Generic;
@@ -27,6 +28,7 @@ static class Program
     const string Releases = "https://github.com/dimalebedeff/yxo/releases/download/";
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
     static readonly string FolderFile = Path.Combine(Home, "folder.txt"); // где лежит YXO, пишет install.ps1
+    const int LogMax = 1024 * 1024; // больше мегабайта журнал не растёт
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
     static readonly Stream Output = Console.OpenStandardOutput();
     static Control window;
@@ -40,7 +42,8 @@ static class Program
         window.CreateControl();
         IntPtr handle = window.Handle; // создаёт окно, без него некуда передавать вызовы
         new Thread(Read) { IsBackground = true }.Start();
-        Send(new { type = "ready", canUpdate = File.Exists(FolderFile) });
+        Send(new { type = "ready", canUpdate = CanUpdate(), log = true });
+        try { TrimLog(); } catch (Exception) { }
         Application.Run();
     }
 
@@ -111,6 +114,10 @@ static class Program
                 file = null;
                 window.Invoke((MethodInvoker)Drag);
                 break;
+            case "log":
+                try { File.AppendAllText(LogFile(), (string)message["text"] + "\r\n"); }
+                catch (Exception) { } // без журнала всё остальное должно работать
+                break;
             case "update":
                 Update((string)message["version"], (string)message["current"]);
                 Send(new { type = "updated" });
@@ -118,9 +125,36 @@ static class Program
         }
     }
 
+    static string LogFile()
+    {
+        string folder = File.Exists(FolderFile) ? File.ReadAllText(FolderFile).Trim() : "";
+        return Path.Combine(Directory.Exists(folder) ? folder : Home, "yxo.log"); // папку могли перенести
+    }
+
+    /// Из выросшего журнала остаётся последняя половина.
+    static void TrimLog()
+    {
+        string log = LogFile();
+        if (!File.Exists(log) || new FileInfo(log).Length <= LogMax) return;
+        string text = File.ReadAllText(log);
+        File.WriteAllText(log, text.Substring(text.IndexOf('\n', text.Length / 2) + 1));
+    }
+
+    /// Сам обновляется только выпуск с GitHub: в нём есть ключ. Исходники обновляют через git.
+    static bool CanUpdate()
+    {
+        try
+        {
+            string manifest = Path.Combine(File.ReadAllText(FolderFile).Trim(), "extension", "manifest.json");
+            return Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(manifest)).ContainsKey("key");
+        }
+        catch (Exception) { return false; }
+    }
+
     /// Ставит версию из релиза GitHub поверх установленной. Адрес зашит здесь, расширение передаёт только номер.
     static void Update(string version, string current)
     {
+        if (!CanUpdate()) throw new Exception("Не нашёл папку YXO. Запусти в ней install.cmd и попробуй снова");
         if (!Regex.IsMatch(version, @"^\d+(\.\d+){1,3}$")) throw new Exception("Неверный номер версии");
         string folder = File.ReadAllText(FolderFile).Trim();
         string manifest = Path.Combine(folder, "extension", "manifest.json");
