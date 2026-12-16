@@ -375,7 +375,7 @@ try {
   await panel.waitForSelector('#info.news');
   await click('#info');
   assert.deepEqual(await panel.$$eval('#about a', (all) => all.map((a) => a.href)), ['https://github.com/dimalebedeff/yxo', 'https://t.me/dimalebedeff']);
-  assert.equal(await text('#update'), 'Скачать 99.0.0', 'без помощника только страница загрузки');
+  assert.equal(await text('#update'), 'Обновить до 99.0.0');
   await about('99.0.0', true);
   await panel.waitForSelector('#info.news');
   await sleep(200);

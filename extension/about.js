@@ -24,19 +24,22 @@ function show() {
   const found = latest && isNewer(current, latest);
   $('info').classList.toggle('news', Boolean(found));
   button.hidden = !found;
-  button.textContent = found ? `${helper.canUpdate() ? 'Обновить до' : 'Скачать'} ${latest}` : '';
+  button.textContent = found ? `Обновить до ${latest}` : '';
   showState(found ? '' : latest ? 'Последняя версия' : '');
 }
 
-/** Ответ GitHub помним 6 часов, чтобы не спрашивать при каждом открытии панели. */
+/**
+ * Ответ помним 6 часов, чтобы не спрашивать при каждом открытии панели. Номер берём из manifest.json в main, а не
+ * из API релизов: у API 60 запросов в час на адрес, и за VPN они часто уже потрачены.
+ */
 async function check() {
   const saved = JSON.parse(localStorage.updateCheck ?? 'null');
   if (saved && Date.now() - saved.at < CHECK_EVERY) {
     latest = saved.version;
   } else {
-    const response = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`);
+    const response = await fetch(`https://raw.githubusercontent.com/${REPO}/main/extension/manifest.json`);
     if (!response.ok) return;
-    latest = (await response.json()).tag_name.replace(/^v/, '');
+    latest = (await response.json()).version;
     localStorage.updateCheck = JSON.stringify({ at: Date.now(), version: latest });
   }
   show();
@@ -46,6 +49,7 @@ async function update() {
   // Заменить файлы может только помощник. Без него открываем страницу загрузки
   if (!helper.canUpdate()) {
     chrome.tabs.create({ url: `https://github.com/${REPO}/releases/latest` });
+    showState('Распакуй архив поверх старой папки и запусти install.cmd');
     return;
   }
   if (busy()) return showState('Сначала останови запись');
