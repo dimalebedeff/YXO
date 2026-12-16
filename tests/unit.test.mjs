@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { encodePcm24, wavHeader } from '../extension/lib/wav.js';
@@ -174,4 +175,19 @@ test('сравнение версий', () => {
   assert.equal(isNewer('0.10.0', '0.9.1'), false);
   assert.equal(isNewer('1.0', '1.0.0'), false);
   assert.equal(isNewer('0.10.0', 'latest'), false);
+});
+
+test('цвета только из DESIGN.md', () => {
+  const root = new URL('../', import.meta.url);
+  const read = (path) => readFileSync(new URL(path, root), 'utf8');
+  const design = read('DESIGN.md').toLowerCase();
+  const files = readdirSync(new URL('extension/', root), { recursive: true }).map((f) => f.replaceAll('\\', '/'))
+    .filter((f) => /\.(css|js|html)$/.test(f) && !f.startsWith('vendor'));
+  const extra = files.flatMap((f) => {
+    const text = read(`extension/${f}`).toLowerCase();
+    const hex = [...text.matchAll(/#[0-9a-f]{6}\b/g)].map(([x]) => x);
+    const rgba = [...text.matchAll(/rgba\((\d+, \d+, \d+),/g)].map(([, x]) => x).filter((x) => x !== '0, 0, 0'); // чёрный нужен маскам
+    return [...hex, ...rgba].filter((x) => !design.includes(x)).map((x) => `${f}: ${x}`);
+  });
+  assert.deepEqual(extra, []);
 });

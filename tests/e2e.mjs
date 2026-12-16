@@ -99,12 +99,12 @@ try {
     await click('#again');
     await sleep(300);
     assert.equal(await panel.evaluate(() => document.body.dataset.view), 'live');
-    assert.equal((await panel.$eval('#record', (e) => e.textContent)).trim(), 'Старт', 'запись сама не началась');
+    assert.equal((await panel.$eval('#record', (e) => e.textContent)).trim(), 'Record', 'запись сама не началась');
   };
   const ready = (view) => panel.waitForFunction((v) => document.body.dataset.view === v, {}, view);
   const recording = () => panel.waitForFunction(() => {
     const b = document.getElementById('record');
-    return b.textContent === 'Стоп' && !b.disabled;
+    return b.textContent === 'Stop' && !b.disabled;
   });
   const shot = async (name) => {
     await panel.bringToFront();
@@ -142,11 +142,12 @@ try {
     await page.goto(base + path);
     await page.bringToFront();
 
-    if (panel) {
+    const waiting = Boolean(panel); // дальше запись начнётся сама, как только нажмут иконку
+    if (waiting) {
       await sleep(300);
       await fresh();
       await click('#record'); // на новой вкладке иконку ещё не нажимали
-      await panel.waitForFunction(() => /Нажми иконку/.test(document.getElementById('note').textContent));
+      await panel.waitForFunction(() => /запись начнётся/.test(document.getElementById('note').textContent));
     }
     await extension.triggerAction(page);
     if (!panel) {
@@ -178,8 +179,10 @@ try {
 
     const frame = path === '/iframe' ? page.frames()[1] : page;
     await (await frame.$('#b')).click(); // настоящий клик: без жеста Chrome не даст играть
-    await fresh();
-    await click('#record');
+    if (!waiting) {
+      await fresh();
+      await click('#record');
+    }
     await recording();
     await sleep(3000);
     await click('#record');
@@ -239,7 +242,7 @@ try {
     return loupe;
   };
   const total = await panel.evaluate(async () => (await (await import('/lib/store.js')).listRecordings())[0].seconds);
-  const px = total / 0.86 / box.width; // по краям поля под ручки
+  const px = total / 0.84 / box.width; // по краям поля под ручки
   assert.ok(await drag(await handleX('end'), 60), 'лупа видна, пока тянешь');
   const moved = (await seconds('#end')) - 1.75;
   assert.ok(moved > 60 * px * 0.5 && moved < 60 * px + 0.02 && (await seconds('#start')) === 0.5, `быстро: почти вровень с мышью, ${moved / px} px`);
@@ -390,6 +393,14 @@ try {
   await click('#update');
   await panel.evaluate(() => window.helper.answer({ type: 'updated' }));
   await panel.waitForFunction(() => window.helper.reloaded);
+  await click('#log');
+  await panel.waitForFunction(() => /yxo-log/.test(document.getElementById('update-state').textContent));
+  for (let i = 0; i < 50 && !existsSync(join(out, 'yxo', 'yxo-log.txt')); i++) await sleep(100);
+  const journal = readFileSync(join(out, 'yxo', 'yxo-log.txt'), 'utf8');
+  for (const part of ['background установка', 'panel панель открыта', 'offscreen запись', 'offscreen стоп', 'вкладка разрешена 127.0.0.1']) {
+    assert.ok(journal.includes(part), `в логе нет «${part}»`);
+  }
+  assert.ok(!/Бит для проверки|\/beat/.test(journal), 'названий и адресов в логе нет');
   await about('0.0.1', false);
   await panel.waitForFunction(() => document.getElementById('update-state').textContent === 'Последняя версия');
   assert.equal(await panel.$eval('#info', (e) => e.classList.contains('news')), false);

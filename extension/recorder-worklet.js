@@ -5,10 +5,12 @@ class Recorder extends AudioWorkletProcessor {
     super();
     this.reset();
     this.done = false;
+    this.lost = 0; // пропущено внутри записи: столько звука Chrome не отдал
+    this.gap = 0;
     this.port.onmessage = () => {
       this.flush();
       this.done = true;
-      this.port.postMessage({ type: 'done' });
+      this.port.postMessage({ type: 'done', lost: this.lost });
     };
   }
 
@@ -28,7 +30,12 @@ class Recorder extends AudioWorkletProcessor {
 
   process([input]) {
     if (this.done) return false;
-    if (input.length) {
+    if (!input.length) {
+      this.gap += 128;
+    } else {
+      if (this.heard) this.lost += this.gap;
+      this.gap = 0;
+      this.heard = true;
       const left = input[0];
       this.left.set(left, this.size);
       this.right.set(input[1] ?? left, this.size);

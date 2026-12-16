@@ -100,6 +100,6 @@ function glow() {
   live.level += (level - live.level) * (level > live.level ? 0.5 : 0.08);
   live.hue += (wave.tone[m] - live.hue) * 0.15;
   const mix = (a, b) => Math.round(a + (b - a) * live.hue);
-  lamp.style.backgroundColor = `rgb(${mix(236, 255)}, ${mix(120, 186)}, ${mix(48, 84)})`;
+  lamp.style.backgroundColor = `rgb(${mix(240, 255)}, ${mix(112, 160)}, ${mix(46, 60)})`;
   lamp.style.scale = (0.93 + live.level * 0.12).toFixed(3);
 }

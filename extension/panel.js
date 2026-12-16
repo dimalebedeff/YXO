@@ -4,13 +4,19 @@ import * as helper from './drag.js';
 import * as editor from './editor.js';
 import * as live from './live.js';
 import { refract } from './lib/glass.js';
+import { log, site } from './lib/log.js';
 import { clock, label, songTitle } from './lib/names.js';
 import { listRecordings, recoverRecordings, removeRecording, updateRecording } from './lib/store.js';
 
 const $ = (id) => document.getElementById(id);
 const events = new BroadcastChannel('yxo');
 
-const NEED_CLICK = 'Нажми иконку YXO на панели Chrome, чтобы разрешить запись этой вкладки.';
+// Захват вкладки Chrome разрешает, только когда на ней нажали иконку или клавишу. Разрешение на все сайты не помогает,
+// а переход на другой сайт его снимает. Поэтому Record ждёт нажатия и начинает запись сам.
+const [{ shortcut }] = await chrome.commands.getAll();
+const PRESS = shortcut ? `${shortcut} или иконку YXO` : 'иконку YXO сверху';
+const NEED_CLICK = `Нажми ${PRESS}: Chrome разрешает запись каждой вкладки отдельно`;
+const WAITING = `Нажми ${PRESS}, и запись начнётся`;
 const SILENCE = 'Сейчас тишина. Проверь, что на вкладке играет звук.';
 const SILENT = 'Записалась полная тишина, сохранять нечего. Возможно, сайт запрещает запись.';
 const SILENCE_SECONDS = 3;
@@ -18,6 +24,7 @@ const SILENCE_SECONDS = 3;
 let state = { status: 'idle' };
 let tab = null;
 let grantedAt = 0; // когда увидели, что вкладку разрешили записывать
+let wanted = false; // Record нажали раньше, чем разрешили вкладку
 let heardAt = 0;
 let editing = false; // в редакторе открыта запись
 let opening = false; // запись загружается
@@ -30,7 +37,10 @@ const granted = () => Boolean(tab?.url);
 async function refreshTab() {
   const before = granted() ? tab.id : null;
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (granted() && tab.id !== before) grantedAt = Date.now();
+  if (granted() && tab.id !== before) {
+    grantedAt = Date.now();
+    log('вкладка разрешена', site(tab.url));
+  }
   render();
 }
 
@@ -42,8 +52,8 @@ function render() {
   $('live').dataset.recording = busy;
   $('source').textContent = busy ? songTitle(state.title) : granted() ? songTitle(tab.title) : NEED_CLICK;
   const button = $('record');
-  button.querySelector('span').textContent = recording ? 'Стоп' : busy ? 'Сохраняю' : 'Старт';
-  button.querySelector('use').setAttribute('href', busy ? '#i-stop' : '#i-dot');
+  button.querySelector('span').textContent = recording ? 'Stop' : busy ? 'Сохраняю' : 'Record';
+  button.querySelector('svg').toggleAttribute('hidden', !recording);
   button.disabled = busy && status !== 'recording';
   $('again').title = granted() ? `Новая запись: ${songTitle(tab.title)}` : 'Новая запись';
 }
@@ -56,7 +66,10 @@ function setState(next) {
 let noteTimer;
 function note(text = '', stay = false) {
   clearTimeout(noteTimer);
-  if ($('note').textContent !== text) $('note').textContent = text;
+  if ($('note').textContent !== text) {
+    $('note').textContent = text;
+    if (text) log('сообщение', text);
+  }
   if (text && !stay) noteTimer = setTimeout(note, 4000);
 }
 
@@ -88,7 +101,8 @@ function explain(error) {
 
 async function start() {
   if (state.status !== 'idle') return;
-  if (!granted()) return note(NEED_CLICK);
+  wanted = !granted();
+  if (wanted) return note(WAITING, true);
   note();
   editor.stop();
   const target = tab;
@@ -117,7 +131,7 @@ $('record').addEventListener('click', () => {
   if (state.status === 'recording') send('stop').catch((error) => note(error.message));
   else start();
 });
-$('again').addEventListener('click', () => { // сама запись начинается только по Старту
+$('again').addEventListener('click', () => { // сама запись начинается только по Record
   closeEditor();
   $('record').focus({ focusVisible: false });
 });
@@ -138,8 +152,9 @@ async function onIcon(tabId) {
   if (tab?.id === tabId && granted() && Date.now() - grantedAt > 300) return window.close();
   await refreshTab();
   if (tab?.id !== tabId) return; // клик был в другом окне
-  if (granted()) note();
-  else window.close(); // служебная страница Chrome: разрешить её нельзя
+  if (!granted()) return window.close(); // служебная страница Chrome: разрешить её нельзя
+  note();
+  if (wanted) start();
 }
 
 events.onmessage = ({ data }) => {
@@ -161,13 +176,18 @@ events.onmessage = ({ data }) => {
   }
 };
 
-chrome.tabs.onActivated.addListener(refreshTab);
+chrome.tabs.onActivated.addListener(() => {
+  if (wanted) note();
+  wanted = false;
+  refreshTab();
+});
 chrome.tabs.onUpdated.addListener((id) => { if (id === tab?.id) refreshTab(); });
 
 // --- Список записей ---
 
 async function openRecording(recording) {
   opening = true;
+  wanted = false;
   render();
   try {
     await editor.load(recording);
@@ -183,7 +203,7 @@ async function openRecording(recording) {
 }
 
 async function openSaved(id) {
-  opening = true; // сразу, чтобы между записью и редактором не мелькал Старт
+  opening = true; // сразу, чтобы между записью и редактором не мелькал Record
   const recordings = await listRecordings();
   $('ready-history').parentElement.classList.remove('empty');
   await openRecording(recordings.find((recording) => recording.id === id));
@@ -254,8 +274,8 @@ async function showHistory() {
     button.className = 'open';
     button.innerHTML = '<svg aria-hidden="true"><use href="#i-play"/></svg><span class="text"><span class="name"></span><span class="meta"></span></span>';
     button.querySelector('.name').textContent = label(recording);
-    const site = recording.url && new URL(recording.url).hostname.replace(/^www\./, '');
-    button.querySelector('.meta').textContent = [clock(recording.seconds), site].filter(Boolean).join(' · ');
+    const from = site(recording.url)?.replace(/^www\./, '');
+    button.querySelector('.meta').textContent = [clock(recording.seconds), from].filter(Boolean).join(' · ');
     button.setAttribute('aria-current', editing && recording.id === editor.current()?.id);
     button.addEventListener('click', async () => {
       hideHistory();
@@ -354,6 +374,7 @@ document.addEventListener('keydown', (event) => {
 // --- Запуск ---
 
 for (const node of document.querySelectorAll('[data-lens]')) refract(node);
+log('панель открыта', { version: chrome.runtime.getManifest().version, width: innerWidth, height: innerHeight });
 await refreshTab();
 if (await hasRecorder()) setState(await send('state'));
 about.setup(() => state.status !== 'idle');

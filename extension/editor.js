@@ -15,7 +15,7 @@ const SEAM = 0.06; // с по каждую сторону стыка
 const LOUPE = 44; // сэмплов по каждую сторону реза
 const FLOOR_RISE = 130; // px: отражение начинается выше кнопок и проявляется постепенно
 const FLOOR_BLEED = 24; // px: запас под размытие, чтобы нижний край не темнел
-const MARGIN = 0.07; // поле за краями записи, доля ширины: там стоят ручки
+const MARGIN = 0.08; // поле за краями записи, доля ширины: там стоят ручки
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -59,7 +59,7 @@ export async function load(recording) {
   // Запись открывается с той обрезкой, с которой её оставили
   const [start, end] = recording.end ? [recording.start, recording.end] : trimSilence(channels, rate, 0, take.length);
   select(start, end);
-  const margin = (end - start) * MARGIN;
+  const margin = ((end - start) * MARGIN) / (1 - 2 * MARGIN);
   look(start - margin, end + margin);
 }
 
@@ -218,7 +218,7 @@ function paintSeam() {
   const same = { height, scale, rate, step, gain, realGain, channels, plain: true };
   drawWave(g, take.wave, { ...same, width: half, start: selection.end - half * step });
   drawWave(g, take.wave, { ...same, x: half, width: width - half, start: selection.start });
-  g.fillStyle = '#fff3de';
+  g.fillStyle = '#fff8ea';
   g.fillRect(half, 0, 1, height);
   // Отражённый стык это ровно стык звука задом наперёд
   $('seam').querySelector('canvas').style.scale = take.recording.reverse ? '-1 1' : '';
@@ -232,7 +232,7 @@ function place() {
     const outside = x < -0.5 || x > width + 0.5;
     cuts[edge].style.translate = `${clamp(x, 0, width - 1)}px`;
     cuts[edge].style.opacity = outside ? 0 : 1;
-    handles[edge].style.translate = `${edge === 'start' ? clamp(x, 24, width) : clamp(x, 0, width - 24)}px`;
+    handles[edge].style.translate = `${edge === 'start' ? clamp(x, 24, width) : clamp(x, 0, width - 25)}px`;
     handles[edge].style.opacity = outside ? 0.55 : 1;
     if (document.activeElement !== $(edge)) $(edge).value = stamp(selection[edge] / rate);
   }
@@ -261,9 +261,9 @@ function paintLoupe() {
   const y = (i) => middle - ((data[i] ?? 0) / peak) * height * 0.3;
 
   g.clearRect(0, 0, width, height);
-  g.fillStyle = 'rgba(255, 236, 208, .2)';
+  g.fillStyle = 'rgba(255, 240, 214, .2)';
   g.fillRect(0, middle, width, 1);
-  g.fillStyle = 'rgba(255, 236, 208, .09)';
+  g.fillStyle = 'rgba(255, 240, 214, .09)';
   g.fillRect(held === 'start' ? width / 2 : 0, 0, width / 2, height);
   g.lineWidth = 2 * scale;
   g.lineCap = 'round';
@@ -285,7 +285,7 @@ function paintLoupe() {
     g.lineTo(x + step, y(i + 1));
     g.stroke();
   }
-  g.fillStyle = '#fff3de';
+  g.fillStyle = '#fff8ea';
   g.fillRect(Math.round(width / 2), 0, 1, height * 0.78);
   loupe.querySelector('span').textContent = stamp(cut / take.rate);
 
@@ -545,7 +545,7 @@ export function thumbnail() {
     start: selection.start, step: (selection.end - selection.start) / width,
   });
   g.globalCompositeOperation = 'destination-over';
-  g.fillStyle = '#2a1f17';
+  g.fillStyle = '#1a1410';
   g.beginPath();
   g.roundRect(0, 0, width, height, 12 * scale);
   g.fill();

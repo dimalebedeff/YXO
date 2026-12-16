@@ -6,7 +6,13 @@
   --text-glass: #fff8ea; /* текст на стекле */
   --muted: #c9b393;
   --amber: #ffa726;
-  --line: rgba(255, 236, 208, .28);
+  --amber-light: #ffb84d;
+  --amber-deep: #f89c18;
+  --record: #ff8f35;
+  --danger: #ff8a70;
+  --grip: #6b4a22;
+  --near: 12px; /* радиус углов, которыми соседние кнопки обращены друг к другу */
+  --line: rgba(255, 240, 214, .28);
   --hover: rgba(255, 240, 214, .16);
   --press: rgba(255, 240, 214, .07);
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -42,10 +48,15 @@ button {
 button:active { transform: scale(.975); }
 button:disabled { cursor: default; opacity: .6; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+/* Внутри стекла обводка идёт по кнопке, а не по блику на кромке. На янтаре она тёмная */
+.tool:focus-visible, .round:focus-visible { outline-offset: -2px; }
+.tool[aria-pressed="true"]:focus-visible, .save :focus-visible { outline-color: var(--bg); outline-offset: -4px; }
 
 /* Стекло. Преломление добавляет lib/glass.js, здесь размытие на случай, если оно не сработает. */
 .glass {
   --r: 34px;
+  --pad: 4px; /* отступ до кнопок внутри */
+  --in: calc(var(--r) - var(--pad)); /* их радиус у края стекла, чтобы дуги шли параллельно */
   --tint: rgba(30, 22, 16, .16);
   position: relative;
   border-radius: var(--r);
@@ -54,10 +65,10 @@ button:disabled { cursor: default; opacity: .6; }
     var(--tint);
   backdrop-filter: blur(9px) saturate(1.6) brightness(.62);
   box-shadow:
-    0 14px 30px -8px rgba(6, 3, 1, .6),
+    0 14px 30px -8px rgba(10, 6, 4, .6),
     inset 0 0 0 .5px rgba(255, 240, 214, .2),
-    inset 0 8px 12px -9px rgba(255, 250, 240, .7),
-    inset 0 -14px 18px -11px rgba(255, 168, 64, .85);
+    inset 0 8px 12px -9px rgba(255, 240, 214, .7),
+    inset 0 -14px 18px -11px rgba(255, 150, 40, .85);
 }
 /* Блик по кромке: белый сверху слева, янтарный снизу */
 .glass::before {
@@ -69,19 +80,19 @@ button:disabled { cursor: default; opacity: .6; }
   border-radius: inherit;
   pointer-events: none;
   background: conic-gradient(from 300deg at 50% 50%,
-    #fffdf6 0, rgba(255, 246, 230, .7) 40deg, rgba(255, 240, 214, .14) 84deg, rgba(255, 200, 120, .3) 120deg,
-    #ffb54a 168deg, #ffa726 196deg, rgba(255, 190, 100, .35) 236deg, rgba(255, 240, 214, .2) 310deg, #fffdf6 360deg);
+    var(--text-glass) 0, rgba(255, 240, 214, .7) 40deg, rgba(255, 240, 214, .14) 84deg, rgba(255, 150, 40, .3) 120deg,
+    var(--amber-light) 168deg, var(--amber) 196deg, rgba(255, 150, 40, .35) 236deg, rgba(255, 240, 214, .2) 310deg, var(--text-glass) 360deg);
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 .glass > * { position: relative; z-index: 1; }
 
-/* Кнопка внутри стекла: значок и подпись. Радиус меньше радиуса стекла на отступ. */
+/* Кнопка внутри стекла: значок и подпись. */
 .tool {
   flex: 1;
   flex-direction: column;
   gap: 2px;
   min-height: 48px;
-  border-radius: calc(var(--r) - 4px);
+  border-radius: var(--in);
   font-size: 11.5px;
   line-height: 14px;
   color: var(--text-glass);
@@ -93,38 +104,41 @@ button:disabled { cursor: default; opacity: .6; }
   background: var(--amber);
   color: var(--bg);
   text-shadow: none;
-  box-shadow: inset 0 1px 0 rgba(255, 250, 240, .75), 0 4px 12px rgba(255, 150, 40, .3);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 214, .75), 0 4px 12px rgba(255, 150, 40, .3);
 }
-.tool[aria-pressed="true"]:hover { background: #ffb84d; }
+.tool[aria-pressed="true"]:hover { background: var(--amber-light); }
 
 .round { flex: none; width: 44px; height: 44px; border-radius: 50%; color: var(--amber); }
 .round:hover { background: var(--hover); }
 
 /* Главное действие */
+/* Тёмный ореол отделяет кнопку от отражения волны, а position не даёт теням соседей лечь поверх */
 .save {
+  position: relative;
   flex: 1;
   display: flex;
   align-items: center;
   min-height: 56px;
   padding-right: 6px;
-  border-radius: 30px;
+  border-radius: 28px;
   color: var(--bg);
-  background: linear-gradient(180deg, #ffb74a, var(--amber) 45%, #f89c18);
+  background: linear-gradient(180deg, var(--amber-light), var(--amber) 45%, var(--amber-deep));
   box-shadow:
-    inset 0 1.5px 0 rgba(255, 250, 240, .85),
-    inset 0 -8px 12px -8px rgba(255, 226, 160, .7),
-    0 6px 16px rgba(255, 140, 30, .26);
+    inset 0 1.5px 0 rgba(255, 240, 214, .85),
+    inset 0 -8px 12px -8px rgba(255, 214, 110, .7),
+    0 0 0 1px rgba(10, 6, 4, .55),
+    0 0 18px 5px rgba(10, 6, 4, .62);
 }
-.save > :first-child { flex: 1; min-height: 56px; padding-left: 14px; border-radius: inherit; font-size: 16px; }
-.save > :first-child:hover { background: rgba(255, 250, 240, .2); }
-.save > :last-child { min-height: 40px; padding: 0 11px; border-radius: 20px; font-size: 12px; background: rgba(60, 28, 0, .15); }
-.save > :last-child:hover { background: rgba(60, 28, 0, .24); }
+.save > :first-child { flex: 1; min-height: 56px; padding-left: 14px; margin-right: 4px; border-radius: 28px var(--near) var(--near) 28px; font-size: 16px; }
+.save > :first-child:hover { background: rgba(255, 240, 214, .2); }
+.save > :last-child { min-height: 44px; padding: 0 11px; border-radius: var(--near) 22px 22px var(--near); font-size: 12px; background: rgba(10, 6, 4, .15); }
+.save > :last-child:hover { background: rgba(10, 6, 4, .24); }
 
-/* Лампа: единственный источник света. Цвет и размер меняет громкость. */
+/* Лампа: кружок записи в кольце. Цвет и размер меняет громкость. */
 .lamp {
   border-radius: 50%;
-  background: var(--amber) radial-gradient(circle at 50% 38%, rgba(255, 240, 214, .55), rgba(255, 240, 214, 0) 46%, rgba(60, 20, 0, .34) 100%);
-  box-shadow: 0 0 34px rgba(255, 150, 40, .5);
+  background: var(--record) linear-gradient(180deg, rgba(255, 214, 110, .5), rgba(255, 214, 110, 0) 50%, rgba(216, 72, 40, .3));
+  box-shadow: 0 0 0 8px rgba(10, 6, 4, .82), 0 0 0 13px var(--record), 0 0 36px 8px rgba(255, 150, 40, .26);
   pointer-events: none;
 }
 

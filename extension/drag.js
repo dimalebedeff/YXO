@@ -1,5 +1,7 @@
 // Связь с помощником helper/yxo-drag.cs: он перетаскивает настоящий файл, который принимают DAW, и обновляет расширение.
 // Без него остаётся перетаскивание самого Chrome, а оно работает только с папками.
+import { log } from './lib/log.js';
+
 const HOST = 'com.yxo.drag';
 const PART = 3 * 2 ** 20; // байт в одном сообщении
 
@@ -17,13 +19,14 @@ export function connect() {
   if (port) return;
   const mine = chrome.runtime.connectNative(HOST);
   port = mine;
-  mine.onMessage.addListener(({ type, text, canUpdate: can }) => {
+  mine.onMessage.addListener(({ type, text, canUpdate: can, dropped }) => {
+    log('помощник', { type, text, canUpdate: can, dropped });
     if (type === 'ready') [ready, updates] = [true, Boolean(can)];
     if (type === 'updated') updating?.resolve();
     if (type === 'error') (updating?.reject ?? report)(updating ? new Error(text) : text);
   });
   mine.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError; // помощник не установлен: это не ошибка
+    log('помощник отключился', chrome.runtime.lastError?.message); // если он не установлен, это не ошибка
     port = null;
     ready = updates = false;
     updating?.reject(new Error('Помощник закрылся. Запусти install.cmd в папке YXO'));

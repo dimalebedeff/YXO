@@ -1,4 +1,5 @@
 // Запись живёт здесь, а не в панели: панель можно закрыть, и ни запись, ни звук вкладки не прервутся.
+import { log, site } from './lib/log.js';
 import { createAnalyser } from './lib/spectrum.js';
 import { addChunk, createRecording, finishRecording, isSilent, join, removeRecording } from './lib/store.js';
 
@@ -46,6 +47,8 @@ async function start({ streamId, title, url }) {
       analyse: createAnalyser(sampleRate),
       frames: 0,
       peak: 0,
+      since: 0,
+      slowest: 0,
       pending: { pcm: [], spectrum: [], frames: 0 },
       chunks: 0,
       savedFrames: 0,
@@ -54,16 +57,19 @@ async function start({ streamId, title, url }) {
     };
     recorder.port.onmessage = ({ data }) => {
       if (data.type === 'chunk') onChunk(current, data);
-      else current.flushed();
+      else current.flushed(data.lost);
     };
     source.connect(recorder);
     source.connect(context.destination); // захват глушит вкладку, возвращаем звук в колонки
-    track.addEventListener('ended', () => stop()); // вкладку закрыли
+    track.addEventListener('ended', () => { log('вкладка перестала отдавать звук'); stop(); }); // вкладку закрыли
+    context.addEventListener('statechange', () => log('звуковой движок', context.state));
+    log('запись', { id, site: site(url), rate: sampleRate, track: track.getSettings().sampleRate });
 
     session = current;
     setStatus('recording');
     chrome.runtime.sendMessage({ target: 'background', type: 'badge', recording: true }).catch(() => {});
   } catch (error) {
+    log('запись не началась', error);
     stream?.getTracks().forEach((track) => track.stop());
     context?.close();
     session = null;
@@ -80,6 +86,7 @@ function onChunk(current, { left, right }) {
     pcm[i * 2 + 1] = right[i];
     current.peak = Math.max(current.peak, Math.abs(left[i]), Math.abs(right[i]));
   }
+  current.since ||= performance.now();
   const { pending } = current;
   pending.pcm.push(pcm);
   pending.spectrum.push(spectrum);
@@ -98,9 +105,11 @@ function save(current) {
   const index = current.chunks++;
   current.saving = current.saving.then(async () => {
     if (current.failed) return; // дыр в середине записи не оставляем
+    const began = performance.now();
     try {
       await addChunk(current.id, index, { pcm: join(pcm), spectrum: join(spectrum) });
       current.savedFrames += frames;
+      current.slowest = Math.max(current.slowest, performance.now() - began);
     } catch (error) {
       current.failed = error;
       stop();
@@ -113,15 +122,21 @@ async function stop() {
   const current = session;
   setStatus('stopping');
   try {
-    await new Promise((resolve) => {
+    const lost = await new Promise((resolve) => {
       current.flushed = resolve;
       current.recorder.port.postMessage('stop');
-      setTimeout(resolve, 1000); // если аудиопоток уже умер, не зависаем
+      setTimeout(resolve, 1000, 'нет ответа'); // если аудиопоток уже умер, не зависаем
     });
+    const real = (performance.now() - current.since) / 1000;
     current.stream.getTracks().forEach((track) => track.stop());
     await current.context.close();
     save(current);
     await current.saving;
+    // Записано заметно меньше, чем прошло, или lost больше нуля: в звуке были пропуски
+    log('стоп', {
+      id: current.id, seconds: current.frames / current.sampleRate, real, lost,
+      peak: current.peak, slowestSave: Math.round(current.slowest),
+    });
     if (isSilent(current.peak)) {
       await removeRecording(current.id);
       events.postMessage({ type: 'silent' });
@@ -131,6 +146,7 @@ async function stop() {
     }
     if (current.failed) throw current.failed;
   } catch (error) {
+    log('запись сохранилась не целиком', error);
     events.postMessage({ type: 'error', text: `Запись сохранилась не целиком: ${error.message}` });
   } finally {
     session = null;
