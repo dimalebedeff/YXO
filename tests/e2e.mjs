@@ -226,7 +226,21 @@ try {
   const total = await panel.evaluate(async () => (await (await import('/lib/store.js')).listRecordings())[0].seconds);
   const px = total / 0.86 / box.width; // по краям поля под ручки
   assert.ok(await drag(await handleX('end'), 60), 'лупа видна, пока тянешь');
-  assert.ok(Math.abs((await seconds('#end')) - 1.75 - 60 * px) < 0.02 && (await seconds('#start')) === 0.5, 'ручка конца');
+  const moved = (await seconds('#end')) - 1.75;
+  assert.ok(moved > 60 * px * 0.5 && moved < 60 * px + 0.02 && (await seconds('#start')) === 0.5, `быстро: почти вровень с мышью, ${moved / px} px`);
+  const slowly = await seconds('#end');
+  const [ex, ey] = await handleX('end');
+  await panel.mouse.move(ex, ey);
+  await panel.mouse.down();
+  for (let i = 1; i <= 20; i++) {
+    await panel.mouse.move(ex - i, ey);
+    await sleep(40);
+  }
+  assert.equal(await panel.$eval('#stage', (e) => getComputedStyle(e).cursor), 'none');
+  await panel.mouse.up();
+  const fine = (slowly - (await seconds('#end'))) / px;
+  console.log(`обрезка: быстро 60 px -> ${(moved / px).toFixed(1)}, медленно 20 px -> ${fine.toFixed(1)}`);
+  assert.ok(fine > 1.5 && fine < 3, 'медленно: в 10 раз точнее');
   assert.ok(await drag(await handleX('start'), 10), 'лупа видна на второй ручке сразу после первой');
   assert.ok(await drag(await handleX('end'), -10), 'и обратно');
   await panel.keyboard.down('Shift');

@@ -5,6 +5,7 @@ import { gainFor, render, trimSilence } from '../extension/lib/audio.js';
 import { createAnalyser, FIELDS, HOP } from '../extension/lib/spectrum.js';
 import { shape } from '../extension/lib/shape.js';
 import { key, tempo } from '../extension/lib/music.js';
+import { gainAt, speedGain } from '../extension/lib/pointer.js';
 import { clock, fileName, parseTime, stamp } from '../extension/lib/names.js';
 
 test('PCM 24 бит: чередование каналов, знак и ограничение', () => {
@@ -143,4 +144,14 @@ test('тональность', () => {
   assert.equal(key(chords([minor(54), minor(59), major(61), minor(54)]), RATE), 'F# minor');
   assert.equal(key(chords([major(60), major(65), major(67), major(60)]), RATE), 'C major');
   assert.equal(key(beat(95, 8), RATE), null, 'у барабанов тональности нет');
+});
+
+test('точность по скорости мыши', () => {
+  assert.equal(gainAt(0), 0.1);
+  assert.equal(gainAt(1000), 1);
+  assert.ok(gainAt(150) < gainAt(250) && gainAt(250) < gainAt(400));
+  const slow = speedGain(0);
+  for (let t = 40; t < 800; t += 40) assert.equal(slow(1, t), 0.1); // 25 px/с
+  assert.ok(slow(10, 776) < 1, 'разгон без скачка');
+  assert.equal([792, 808, 824, 840, 856].map((t) => slow(10, t)).at(-1), 1);
 });

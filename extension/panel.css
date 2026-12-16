@@ -94,6 +94,7 @@ canvas { display: block; }
 #window { position: absolute; top: 0; bottom: 0; border: 1px solid var(--text); border-radius: 8px; background: rgba(255, 236, 208, .08); }
 
 #stage { --lane: 34px; position: relative; flex: 1 1 0; min-height: 130px; margin-top: 10px; touch-action: none; cursor: text; }
+#stage.trimming, #stage.trimming * { cursor: none; }
 #wave { width: 100%; height: calc(100% - var(--lane)); }
 #ground { position: absolute; top: 0; bottom: var(--lane); left: 0; background: rgba(255, 236, 208, .04); pointer-events: none; }
 #grab { position: absolute; top: 0; bottom: var(--lane); left: 0; cursor: grab; }

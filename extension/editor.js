@@ -2,6 +2,7 @@
 import { peakOf, render, trimSilence } from './lib/audio.js';
 import { toMp3, toWav } from './lib/export.js';
 import { fileName, parseTime, stamp } from './lib/names.js';
+import { FINE, speedGain } from './lib/pointer.js';
 import { shape } from './lib/shape.js';
 import { HOP } from './lib/spectrum.js';
 import { loadAudio } from './lib/store.js';
@@ -300,7 +301,7 @@ stage.addEventListener('pointerdown', (event) => {
   stage.setPointerCapture(event.pointerId);
   const edge = event.target.closest('[data-handle]')?.dataset.handle;
   // Сначала drag: фокус уходит с прошлой ручки, и её blur не должен спрятать лупу
-  drag = { edge, x: event.clientX, from: toSample(eventX(event)), at: edge ? selection[edge] : 0, moved: false };
+  drag = { edge, x: event.clientX, from: toSample(eventX(event)), at: edge ? selection[edge] : 0, moved: false, gain: speedGain(event.timeStamp) };
   if (edge) {
     held = edge;
     handles[edge].focus({ preventScroll: true, focusVisible: false });
@@ -314,21 +315,29 @@ stage.addEventListener('pointermove', (event) => {
   if (!drag.moved && Math.abs(dx) < 3) return;
   drag.moved = true;
   if (drag.edge) {
-    // С Shift в 10 раз точнее
+    // Граница отстаёт от мыши, поэтому курсор на это время прячем. С Shift точно при любой скорости
+    stage.classList.add('trimming');
+    const gain = drag.gain(dx, event.timeStamp);
     drag.x = event.clientX;
-    drag.at += (dx / stage.clientWidth) * (view.to - view.from) * (event.shiftKey ? 0.1 : 1);
+    drag.at += (dx / stage.clientWidth) * (view.to - view.from) * (event.shiftKey ? FINE : gain);
     moveEdge(drag.edge, drag.at);
+    if (Math.abs(drag.at - selection[drag.edge]) > 1) drag.at = selection[drag.edge]; // упёрлась в край
   } else {
     const at = toSample(clamp(eventX(event), 0, stage.clientWidth));
     setSelection(Math.min(drag.from, at), Math.max(drag.from, at));
   }
 });
 
+function endDrag() {
+  drag = null;
+  held = '';
+  stage.classList.remove('trimming');
+}
+
 stage.addEventListener('pointerup', () => {
   if (!drag) return;
   const { moved } = drag;
-  drag = null;
-  held = '';
+  endDrag();
   if (moved) commit();
   repaint();
 });
@@ -336,8 +345,7 @@ $('grab').addEventListener('click', (event) => {
   if (!event.shiftKey) play((toSample(eventX(event)) - selection.start) / take.rate);
 });
 stage.addEventListener('pointercancel', () => {
-  drag = null;
-  held = '';
+  endDrag();
   repaint();
 });
 stage.addEventListener('dblclick', (event) => {
