@@ -269,19 +269,27 @@ async function showHistory() {
   const recordings = await listRecordings();
   $('history').querySelector('ul').replaceChildren(...recordings.map((recording) => {
     const row = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'open';
-    button.innerHTML = '<svg aria-hidden="true"><use href="#i-play"/></svg><span class="text"><span class="name"></span><span class="meta"></span></span>';
-    button.querySelector('.name').textContent = label(recording);
-    const from = site(recording.url)?.replace(/^www\./, '');
-    button.querySelector('.meta').textContent = [clock(recording.seconds), from].filter(Boolean).join(' · ');
+    // Ссылка не может лежать внутри кнопки, поэтому кнопка занимает всю строку, а текст и ссылка стоят поверх неё
+    const entry = document.createElement('div');
+    entry.className = 'entry';
+    entry.innerHTML = '<button type="button" class="open"></button><svg aria-hidden="true"><use href="#i-play"/></svg>'
+      + '<div class="text"><span class="name"></span><span class="meta"></span></div>';
+    const button = entry.querySelector('.open');
+    entry.querySelector('.name').textContent = label(recording);
+    entry.querySelector('.meta').textContent = clock(recording.seconds);
+    if (recording.url) {
+      const link = document.createElement('a');
+      Object.assign(link, { href: recording.url, target: '_blank', rel: 'noreferrer', title: 'Открыть страницу, откуда записан звук' });
+      link.textContent = site(recording.url).replace(/^www\./, '');
+      entry.querySelector('.meta').append(' · ', link);
+    }
+    button.setAttribute('aria-label', `Открыть запись ${label(recording)}`);
     button.setAttribute('aria-current', editing && recording.id === editor.current()?.id);
     button.addEventListener('click', async () => {
       hideHistory();
       if (await openRecording(recording)) editor.play();
     });
-    row.append(button, pinButton(recording), deleteButton(recording));
+    row.append(entry, pinButton(recording), deleteButton(recording));
     return row;
   }));
   $('history').hidden = false;

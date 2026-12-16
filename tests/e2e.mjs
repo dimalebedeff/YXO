@@ -341,7 +341,14 @@ try {
   await shot('reverse');
   await click('#history-open');
   await panel.waitForFunction(() => !document.getElementById('history').hidden);
-  await panel.evaluate(() => document.querySelectorAll('#history .open')[1].click());
+  // Клик по сайту открывает страницу, а не запись. Клик мышью рядом, по названию, открывает запись
+  const shown = await panel.$eval('#title', (e) => e.value);
+  const source = browser.waitForTarget((t) => t.url() === `${base}/beat` && t !== beat.target(), { timeout: 5000 });
+  await panel.click('#history li a');
+  await (await (await source).page()).close();
+  await beat.bringToFront();
+  assert.equal(await panel.$eval('#title', (e) => e.value), shown);
+  await panel.mouse.click(...await panel.$eval('#history li:nth-child(2) .name', (e) => { const r = e.getBoundingClientRect(); return [r.x + 20, r.y + 8]; }));
   await panel.waitForFunction(() => document.getElementById('title').value !== 'Бит для проверки волны');
   assert.equal(await panel.$eval('#reverse', (e) => e.getAttribute('aria-pressed')), 'false');
   await click('#history-open');

@@ -167,7 +167,7 @@ body[data-view="editor"] .drops { animation: rise .36s both cubic-bezier(.2, .8,
 .sheet h2 { padding: 10px 14px 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .sheet :focus-visible { outline-offset: -2px; }
 /* Из-под листа не должно торчать то, что он закрыл */
-body:has(#history:not([hidden])) :is(.drops, #seam), body:has(#about:not([hidden])) #overview { visibility: hidden; }
+body:has(#history:not([hidden])) :is(.drops, #seam, .drop-record, .drop-clock), body:has(#about:not([hidden])) #overview { visibility: hidden; }
 
 #about { top: 50px; }
 #about p { padding: 0 14px 2px; font-size: 13px; color: var(--muted); }
@@ -186,8 +186,12 @@ body:has(#history:not([hidden])) :is(.drops, #seam), body:has(#about:not([hidden
 #history li { position: relative; display: flex; flex: none; gap: 4px; }
 #history button { border-radius: var(--near); }
 #history button:hover { background: var(--hover); }
-#history .open { flex: 1; min-height: 44px; padding: 7px 14px; gap: 10px; font-weight: 400; }
-#history .open svg { color: var(--amber); }
+#history .entry { position: relative; flex: 1; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 14px; }
+#history .open { position: absolute; inset: 0; }
+#history .entry > :not(.open) { position: relative; pointer-events: none; }
+#history .entry svg { color: var(--amber); }
+#history .entry a { pointer-events: auto; padding-bottom: 5px; border-radius: 4px; color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+#history .entry a:hover { color: var(--amber); text-decoration-color: currentColor; }
 #history .pin, #history .delete { flex: none; color: var(--muted); }
 #history .pin { width: 40px; }
 #history .delete { width: 44px; }
@@ -200,8 +204,9 @@ body:has(#history:not([hidden])) :is(.drops, #seam), body:has(#about:not([hidden
 #history li:last-child .delete { border-bottom-right-radius: var(--in); }
 #history .text { flex: 1; text-align: left; }
 #history .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-align: left; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
-#history .meta { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
-#history [aria-current="true"] { background: var(--press); font-weight: 600; }
+#history .meta { display: block; padding-bottom: 5px; margin-bottom: -5px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#history [aria-current="true"] { background: var(--press); }
+#history [aria-current="true"] ~ .text .name { font-weight: 600; }
 
 @container (max-width: 330px) {
   .times { padding: 0 14px; grid-template-columns: 82px minmax(0, 1fr) 82px; }
