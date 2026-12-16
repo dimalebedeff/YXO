@@ -117,10 +117,18 @@ function onAudio(message) {
   else if ($('note').textContent === SILENCE) note();
 }
 
+/** Клик по иконке разрешает запись вкладки. Если разрешать нечего, он закрывает панель. Запись при этом продолжается. */
+async function onIcon(tabId) {
+  if (tab?.id === tabId && granted()) return window.close();
+  await refreshTab();
+  if (tab?.id !== tabId) return; // клик был в другом окне
+  if (granted()) note();
+  else window.close(); // служебная страница Chrome: разрешить её нельзя
+}
+
 events.onmessage = ({ data }) => {
-  if (data.type === 'tab-granted') {
-    note();
-    refreshTab();
+  if (data.type === 'icon') {
+    onIcon(data.tabId);
   } else if (data.type === 'state') {
     if (data.status === 'recording') editing = false;
     if (data.status === 'stopping') note();

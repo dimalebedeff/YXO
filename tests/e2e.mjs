@@ -425,6 +425,24 @@ try {
   });
   assert.deepEqual(kept, { count: 10, first: 't11', chunks: 10 });
   console.log('десять последних: ок');
+
+  // Иконка закрывает панель на уже разрешённой вкладке и открывает снова, а на новой вкладке только разрешает запись
+  const isPanel = (t) => t.url().endsWith('/panel.html');
+  const other = await browser.newPage();
+  await other.goto(`${base}/silent`);
+  await other.bringToFront();
+  await extension.triggerAction(other);
+  await panel.waitForFunction(() => document.getElementById('again').title.endsWith('Тишина'));
+  await sleep(500);
+  assert.ok(browser.targets().some(isPanel), 'новая вкладка: панель осталась');
+  await extension.triggerAction(other);
+  for (let i = 0; i < 30 && browser.targets().some(isPanel); i++) await sleep(100);
+  assert.ok(!browser.targets().some(isPanel), 'повторный клик закрыл панель');
+  await extension.triggerAction(other);
+  await browser.waitForTarget(isPanel, { timeout: 5000 });
+  await sleep(1000);
+  assert.ok(browser.targets().some(isPanel), 'и открыл снова');
+  console.log('иконка открывает и закрывает: ок');
 } finally {
   await browser.close();
   server.close();

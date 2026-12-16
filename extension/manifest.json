@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "yxo",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Запись звука с любой вкладки для сэмплирования",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "tabCapture", "offscreen", "sidePanel", "downloads", "unlimitedStorage", "nativeMessaging"],
   "background": { "service_worker": "background.js" },
   "action": {
-    "default_title": "yxo: открыть панель и разрешить запись этой вкладки",
+    "default_title": "yxo: открыть или закрыть панель",
     "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png" }
   },
   "side_panel": { "default_path": "panel.html" },

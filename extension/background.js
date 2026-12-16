@@ -3,7 +3,7 @@
 chrome.action.onClicked.addListener((tab) => {
   // open() должен вызываться сразу, пока действует жест пользователя.
   chrome.sidePanel.open({ windowId: tab.windowId }).catch(console.error);
-  new BroadcastChannel('yxo').postMessage({ type: 'tab-granted' });
+  new BroadcastChannel('yxo').postMessage({ type: 'icon', tabId: tab.id }); // открытая панель решит, закрыться ли ей
 });
 
 // Offscreen-документу недоступен chrome.action, поэтому значок записи ставим отсюда.
