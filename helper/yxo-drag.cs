@@ -6,7 +6,7 @@
 // Запускает её сам Chrome (native messaging). Сообщения: 4 байта длины и JSON.
 //   от расширения: { type: "file", name } , затем { type: "data", data: base64 }..., затем { type: "drag" }
 //   или            { type: "update", version, current }, ответ { type: "updated" } или error
-//   или            { type: "log", text }: строки в yxo.log
+//   или            { type: "log", text }: строки в YXO.log
 //   обратно:       { type: "ready", canUpdate, log } и { type: "done", dropped: bool } или { type: "error", text }
 // Файл ложится в Загрузки\YXO и остаётся там, если его куда-то бросили: проект DAW ссылается на него.
 using System;
@@ -25,7 +25,7 @@ using System.Windows.Forms;
 
 static class Program
 {
-    const string Releases = "https://github.com/dimalebedeff/yxo/releases/download/";
+    const string Releases = "https://github.com/dimalebedeff/YXO/releases/download/";
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
     static readonly string FolderFile = Path.Combine(Home, "folder.txt"); // где лежит YXO, пишет install.ps1
     const int LogMax = 1024 * 1024; // больше мегабайта журнал не растёт
@@ -128,7 +128,7 @@ static class Program
     static string LogFile()
     {
         string folder = File.Exists(FolderFile) ? File.ReadAllText(FolderFile).Trim() : "";
-        return Path.Combine(Directory.Exists(folder) ? folder : Home, "yxo.log"); // папку могли перенести
+        return Path.Combine(Directory.Exists(folder) ? folder : Home, "YXO.log"); // папку могли перенести
     }
 
     /// Из выросшего журнала остаётся последняя половина.

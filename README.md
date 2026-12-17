@@ -4,7 +4,7 @@
 
 Расширение для Chrome, которое записывает звук с любой вкладки для сэмплирования. Записал, подрезал, перетащил в DAW.
 
-**[Скачать последнюю версию](https://github.com/dimalebedeff/yxo/releases/latest)** · Windows 10 и 11
+**[Скачать последнюю версию](https://github.com/dimalebedeff/YXO/releases/latest)** · Windows 10 и 11
 
 <img src="design/rec.png" width="260" alt="Запись"> <img src="design/edit.png" width="260" alt="Редактор">
 
@@ -20,7 +20,7 @@
 
 ## Установка
 
-1. Скачай `yxo-<версия>.zip` со [страницы релизов](https://github.com/dimalebedeff/yxo/releases/latest) и распакуй в папку, которую не будешь удалять.
+1. Скачай `yxo-<версия>.zip` со [страницы релизов](https://github.com/dimalebedeff/YXO/releases/latest) и распакуй в папку, которую не будешь удалять.
 2. Запусти `install.cmd`. Он ставит помощник: программу, которая перетаскивает файлы в DAW и обновляет расширение. Если Windows предупредит, нажми «Подробнее» → «Выполнить в любом случае».
 3. Открой `chrome://extensions`, включи «Режим разработчика», нажми «Загрузить распакованное расширение» и выбери папку `extension`.
 
@@ -41,6 +41,6 @@ YXO не обходит защиту DRM: защищённый звук запи
 
 ## Связь
 
-Вопросы и баги: [@dimalebedeff](https://t.me/dimalebedeff) в Telegram. Поймал баг, пришли файл `yxo.log` из папки YXO. Названий и адресов страниц в нём нет, только сайты.
+Вопросы и баги: [@dimalebedeff](https://t.me/dimalebedeff) в Telegram. Поймал баг, пришли файл `YXO.log` из папки YXO. Названий и адресов страниц в нём нет, только сайты.
 
 Лицензия [MIT](LICENSE). Кодировщик MP3 под [LGPL-3.0](extension/vendor/README.md).

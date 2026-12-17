@@ -1,4 +1,4 @@
-// Собирает папку dist/yxo и архив dist/yxo-<версия>.zip, которые ставятся из любого места.
+// Собирает папку dist/YXO и архив dist/yxo-<версия>.zip, которые ставятся из любого места.
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ const KEY = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAh0n9TZ9dZIXaXu0UI5fAqHe
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
-const out = join(dist, 'yxo');
+const out = join(dist, 'YXO');
 rmSync(dist, { recursive: true, force: true });
 for (const folder of ['helper', 'design']) mkdirSync(join(out, folder), { recursive: true });
 
@@ -22,7 +22,8 @@ const path = join(out, 'extension', 'manifest.json');
 const manifest = JSON.parse(readFileSync(path, 'utf8'));
 writeFileSync(path, `${JSON.stringify({ ...manifest, key: KEY }, null, 2)}\n`);
 
+// Имя архива строчными: по нему его скачивают кнопкой «Обновить» уже установленные версии
 const zip = `yxo-${manifest.version}.zip`;
-// tar из Windows умеет zip и кладёт в архив папку yxo целиком
-execFileSync(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-c', '-f', zip, 'yxo'], { cwd: dist });
+// tar из Windows умеет zip и кладёт в архив папку YXO целиком
+execFileSync(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-c', '-f', zip, 'YXO'], { cwd: dist });
 console.log(join(dist, zip));

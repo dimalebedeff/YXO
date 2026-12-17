@@ -85,7 +85,7 @@ function analyse(file) {
 }
 
 try {
-  // Копия без ключа получает чужой номер, и Chrome не пускает её к настоящему помощнику: иначе тест пишет в yxo.log
+  // Копия без ключа получает чужой номер, и Chrome не пускает её к настоящему помощнику: иначе тест пишет в YXO.log
   const copy = join(out, 'extension');
   cpSync(process.env.YXO_EXTENSION ?? join(root, 'extension'), copy, { recursive: true });
   const { key, ...plainManifest } = JSON.parse(readFileSync(join(copy, 'manifest.json'), 'utf8'));
@@ -392,7 +392,7 @@ try {
   await about('99.0.0', false);
   await panel.waitForSelector('#info.news');
   await click('#info');
-  assert.deepEqual(await panel.$$eval('#about a', (all) => all.map((a) => a.href)), ['https://github.com/dimalebedeff/yxo', 'https://t.me/dimalebedeff']);
+  assert.deepEqual(await panel.$$eval('#about a', (all) => all.map((a) => a.href)), ['https://github.com/dimalebedeff/YXO', 'https://t.me/dimalebedeff']);
   assert.equal(await text('#update'), 'Обновить до 99.0.0');
   await about('99.0.0', true);
   await panel.waitForSelector('#info.news');

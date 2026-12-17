@@ -3,7 +3,7 @@ import * as helper from './drag.js';
 import { log } from './lib/log.js';
 import { isNewer } from './lib/names.js';
 
-const REPO = 'dimalebedeff/yxo';
+const REPO = 'dimalebedeff/YXO';
 const CHECK_EVERY = 6 * 3600 * 1000;
 
 const $ = (id) => document.getElementById(id);

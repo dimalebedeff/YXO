@@ -55,7 +55,7 @@ if ($public) {
 
 $json = @{
     name = 'com.yxo.drag'
-    description = 'yxo drag helper'
+    description = 'YXO drag helper'
     path = $exe
     type = 'stdio'
     allowed_origins = @(@($known) + "chrome-extension://$id/" | Where-Object { $_ } | Select-Object -Unique)
@@ -66,7 +66,7 @@ New-Item $key -Force | Out-Null
 Set-Item $key $manifest
 
 Write-Host ''
-Write-Host 'Помощник установлен: он перетаскивает в DAW, обновляет расширение и пишет журнал yxo.log.' -ForegroundColor Green
+Write-Host 'Помощник установлен: он перетаскивает в DAW, обновляет расширение и пишет журнал YXO.log.' -ForegroundColor Green
 Write-Host ''
 Write-Host 'Если расширения YXO в Chrome ещё нет:'
 Write-Host '  1. Открой в Chrome страницу chrome://extensions и включи «Режим разработчика» справа сверху.'
