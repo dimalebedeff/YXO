@@ -22,8 +22,8 @@ class Recorder extends AudioWorkletProcessor {
 
   flush() {
     if (!this.size) return;
-    const left = this.left.slice(0, this.size);
-    const right = this.right.slice(0, this.size);
+    const left = this.left.subarray(0, this.size);
+    const right = this.right.subarray(0, this.size);
     this.port.postMessage({ type: 'chunk', left, right }, [left.buffer, right.buffer]);
     this.reset();
   }

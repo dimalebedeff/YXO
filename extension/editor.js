@@ -31,6 +31,7 @@ let held = ''; // какую границу сейчас двигают
 let player = null;
 let files = {}; // готовые файлы для текущих настроек: формат -> Promise
 let ready = null; // готовый WAV
+let loading = 0; // номер последней загрузки
 
 const options = {
   loop: localStorage.loop === '1',
@@ -40,9 +41,13 @@ const options = {
 
 export const current = () => take?.recording;
 
+/** Открывает запись. Вернёт false, если за время загрузки открыли другую или закрыли редактор. */
 export async function load(recording) {
   stop();
-  const { channels, spectrum } = await loadAudio(recording);
+  const mine = ++loading;
+  const audio = await loadAudio(recording).catch((error) => { if (mine === loading) throw error; });
+  if (mine !== loading) return false;
+  const { channels, spectrum } = audio;
   const rate = recording.sampleRate;
   const wave = shape(spectrum, rate);
   const length = channels[0].length;
@@ -53,21 +58,35 @@ export async function load(recording) {
     realGain: fill(peakOf(channels, 0, length)),
   };
   $('title').value = songTitle(recording.title);
-  music.open(recording, remember);
+  music.open(recording, (changes) => remember(changes, recording));
   $('reverse').setAttribute('aria-pressed', Boolean(recording.reverse));
   $('origin').hidden = !recording.url;
   // Запись открывается с той обрезкой, с которой её оставили
   const [start, end] = recording.end ? [recording.start, recording.end] : trimSilence(channels, rate, 0, take.length);
   select(start, end);
+  if (!recording.measured) measure(); // в прошлый раз расчёт могли не дождаться
   const margin = ((end - start) * MARGIN) / (1 - 2 * MARGIN);
   look(start - margin, end + margin);
+  return true;
 }
 
-/** Сохраняет правку вместе с записью. */
-function remember(changes) {
-  Object.assign(take.recording, changes);
-  updateRecording(take.recording.id, changes).catch(console.error);
+/** Забывает запись: длинная занимает сотни мегабайт. */
+export function close() {
+  loading++;
+  stop();
+  endDrag();
+  grab = null;
+  dropFile();
+  take = null;
 }
+
+/** Сохраняет правку вместе с записью. Темп может досчитаться, когда она уже закрыта. */
+function remember(changes, recording = take.recording) {
+  Object.assign(recording, changes);
+  updateRecording(recording.id, changes).catch(console.error);
+}
+
+const measure = () => music.analyse(take.channels, take.rate, selection.start, selection.end);
 
 // --- Выделение и вид ---
 
@@ -89,8 +108,11 @@ function moveEdge(edge, at) {
 /** Окончательное изменение: старый файл не годится, а если звук играет, он начинается заново с новым куском. */
 function commit() {
   dropFile();
-  remember(selection);
-  music.analyse(take.channels, take.rate, selection.start, selection.end);
+  const { start, end } = take.recording;
+  if (start !== selection.start || end !== selection.end) {
+    remember({ ...selection, measured: false });
+    measure();
+  }
   repaint();
   if (player) play();
 }
@@ -166,6 +188,7 @@ function followPlayhead() {
 // --- Рисование ---
 
 let scheduled = false;
+let overviewKey = ''; // что нарисовано на маленькой волне: от зума и прокрутки она не меняется
 function repaint() {
   if (scheduled) return;
   scheduled = true;
@@ -187,10 +210,14 @@ function paint() {
   });
 
   const small = fit($('overview-wave'));
-  const all = length / small.width;
-  drawWave(small.g, wave, {
-    ...small, rate, step: all, gain, start: 0, plain: true, selected: [Math.round(start / all), Math.round(end / all)],
-  });
+  const key = [take.recording.id, small.width, small.height, start, end].join();
+  if (key !== overviewKey) {
+    overviewKey = key;
+    const all = length / small.width;
+    drawWave(small.g, wave, {
+      ...small, rate, step: all, gain, start: 0, plain: true, selected: [Math.round(start / all), Math.round(end / all)],
+    });
+  }
 
   // Отсвет волны, как на мокром полу: вширь удары различимы, по вертикали тянутся мягкими полосами.
   // Для этого у canvas много столбцов и мало строк, растягивание само размывает его по вертикали.
@@ -400,6 +427,7 @@ for (const edge of ['start', 'end']) {
   input.addEventListener('focus', () => input.select());
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter') input.blur(); });
   input.addEventListener('change', () => {
+    if (!take) return;
     const seconds = parseTime(input.value);
     if (seconds !== null) moveEdge(edge, seconds * take.rate);
     commit();
@@ -501,9 +529,9 @@ const rendered = () => render(take.channels, take.rate, selection.start, selecti
 const packed = (blob) => ({ blob, url: URL.createObjectURL(blob) });
 
 // Имя собирается в последний момент: темп и название меняются, а звук остаётся тем же
-const named = (file, extension) => ({
+const named = (file, extension, recording) => ({
   ...file,
-  name: `${label(take.recording)}.${extension}`,
+  name: `${label(recording)}.${extension}`,
 });
 
 /** WAV из выделения сразу, без ожидания: перетаскивание ждать не умеет. { blob, url, name } */
@@ -512,23 +540,28 @@ export function wav() {
     ready = packed(toWav(rendered(), take.rate));
     files.wav = Promise.resolve(ready);
   }
-  return named(ready, 'wav');
+  return named(ready, 'wav', take.recording);
 }
 
-/** WAV с окончательным именем: ждёт темп и тональность. */
-export async function namedWav() {
+/** Ждёт темп и тональность для имени. Пока ждём, могут открыть другую запись или нажать Reverse, поэтому всё берём сразу. */
+async function settled(file, extension) {
+  const { recording } = take;
+  const { reverse } = recording;
+  const done = await file;
   await music.settled();
-  return wav();
+  return named(done, extension, { ...recording, reverse });
 }
 
-/** Файл в выбранном формате. Ждёт темп и тональность, они идут в имя. */
+/** WAV с окончательным именем. */
+export const namedWav = () => settled(wav(), 'wav');
+
+/** Файл в выбранном формате. */
 export async function prepare() {
-  await music.settled();
-  if (!options.mp3) return wav();
+  if (!options.mp3) return namedWav();
   const mine = files;
   mine.mp3 ??= toMp3(rendered(), take.rate).then(packed);
   mine.mp3.catch(() => { delete mine.mp3; });
-  return named(await mine.mp3, 'mp3');
+  return settled(mine.mp3, 'mp3');
 }
 
 /** Картинка под курсором: маленькая волна выделения. */

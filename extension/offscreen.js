@@ -94,7 +94,10 @@ function onChunk(current, { left, right }) {
   events.postMessage({ type: 'audio', at: current.frames, spectrum, rate: current.sampleRate });
   current.frames += left.length;
   if (pending.frames >= current.sampleRate) save(current);
-  if (current.frames / current.sampleRate >= MAX_SECONDS) stop();
+  if (status === 'recording' && current.frames / current.sampleRate >= MAX_SECONDS) {
+    log('предел длины');
+    stop().then(() => events.postMessage({ type: 'limit' }));
+  }
 }
 
 /** Раз в секунду отдаёт накопленное на диск. */

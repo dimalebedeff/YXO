@@ -8,7 +8,7 @@ export function toWav([left, right], rate) {
   return new Blob([wavHeader(pcm.length, rate), pcm], { type: 'audio/wav' });
 }
 
-/** MP3 считается в отдельном потоке, чтобы панель не подвисала. */
+/** MP3 считается в отдельном потоке, чтобы панель не подвисала. Звук уходит туда без копии, channels после этого пусты. */
 export async function toMp3(channels, rate) {
   if (!MP3_RATES.includes(rate)) {
     channels = await resample(channels, rate, 48000);
@@ -19,7 +19,8 @@ export async function toMp3(channels, rate) {
     return await new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => resolve(data);
       worker.onerror = (event) => reject(new Error(event.message || 'кодировщик MP3 не запустился'));
-      worker.postMessage({ left: channels[0], right: channels[1], sampleRate: rate });
+      const [left, right] = channels;
+      worker.postMessage({ left, right, sampleRate: rate }, [left.buffer, right.buffer]);
     });
   } finally {
     worker.terminate();

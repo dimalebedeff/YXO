@@ -2,7 +2,7 @@
 // Откроет окно Chrome, звук в колонки не идёт.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -85,7 +85,12 @@ function analyse(file) {
 }
 
 try {
-  const extension = await browser.installExtension(process.env.YXO_EXTENSION ?? join(root, 'extension'));
+  // Копия без ключа получает чужой номер, и Chrome не пускает её к настоящему помощнику: иначе тест пишет в yxo.log
+  const copy = join(out, 'extension');
+  cpSync(process.env.YXO_EXTENSION ?? join(root, 'extension'), copy, { recursive: true });
+  const { key, ...plainManifest } = JSON.parse(readFileSync(join(copy, 'manifest.json'), 'utf8'));
+  writeFileSync(join(copy, 'manifest.json'), JSON.stringify(plainManifest));
+  const extension = await browser.installExtension(copy);
   // Сразу после установки обработчик иконки ещё не зарегистрирован.
   const worker = await (await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().includes(extension.id))).worker();
   await worker.evaluate(() => new Promise((r) => { setTimeout(r, 300); }));
@@ -101,6 +106,8 @@ try {
     assert.equal(await panel.evaluate(() => document.body.dataset.view), 'live');
     assert.equal((await panel.$eval('#record', (e) => e.textContent)).trim(), 'Record', 'запись сама не началась');
   };
+  // Сообщение, как будто оно пришло из другого окна
+  const say = (message) => panel.evaluate((m) => new BroadcastChannel('yxo').postMessage(m), message);
   const ready = (view) => panel.waitForFunction((v) => document.body.dataset.view === v, {}, view);
   const recording = () => panel.waitForFunction(() => {
     const b = document.getElementById('record');
@@ -399,7 +406,13 @@ try {
   await panel.evaluate(() => window.helper.answer({ type: 'error', text: 'Не скачалось' }));
   await panel.waitForFunction(() => document.getElementById('update-state').textContent === 'Не скачалось');
   await click('#update');
+  // Пока качалось обновление, началась запись: перезапуск ждёт её конца
+  await say({ type: 'state', status: 'recording', title: 'Запись' });
   await panel.evaluate(() => window.helper.answer({ type: 'updated' }));
+  await sleep(2500);
+  assert.equal(await text('#update-state'), 'Готово. Включится после записи');
+  assert.equal(await panel.evaluate(() => window.helper.reloaded), undefined, 'запись не оборвана');
+  await say({ type: 'state', status: 'idle' });
   await panel.waitForFunction(() => window.helper.reloaded);
   // Журнал панель сама передаёт помощнику
   const journal = await panel.evaluate(() => window.helper.log.join('\n'));
@@ -541,6 +554,112 @@ try {
   });
   console.log('после обрыва спасено:', rescued);
   assert.ok(rescued.title === 'Web Audio' && rescued.seconds >= 2 && rescued.loaded === rescued.seconds);
+
+  // Быстрые действия не путают записи
+  const order = await panel.evaluate(async () => {
+    const store = await import('/lib/store.js');
+    const { createAnalyser } = await import('/lib/spectrum.js');
+    const seed = async (title, seconds) => {
+      const id = await store.createRecording({ title, createdAt: Date.now(), sampleRate: 48000 });
+      const pcm = Float32Array.from({ length: 96000 }, (_, i) => 0.3 * Math.sin((i >> 1) / 20) * (1 - (i % 48000) / 48000));
+      const side = Float32Array.from({ length: 48000 }, (_, i) => pcm[i * 2]);
+      for (let i = 0; i < seconds; i++) await store.addChunk(id, i, { pcm, spectrum: createAnalyser(48000)(side, side) });
+      await store.finishRecording(id, seconds);
+      return id;
+    };
+    return [await seed('длинная', 240), await seed('короткая', 12)];
+  });
+  await panel.evaluate(() => {
+    window.measured = 0;
+    const { postMessage } = Worker.prototype;
+    Worker.prototype.postMessage = function count(message, ...rest) {
+      if (message.mono) window.measured++;
+      return postMessage.call(this, message, ...rest);
+    };
+  });
+  const openBoth = (first, second) => panel.evaluate(async (a, b) => {
+    const find = (t) => [...document.querySelectorAll('#history li')].find((li) => li.querySelector('.name').textContent.includes(t)).querySelector('.open');
+    document.getElementById('history-open').click();
+    while (document.getElementById('history').hidden) await new Promise((r) => { setTimeout(r, 20); });
+    const next = b && find(b);
+    find(a).click();
+    if (next) next.click();
+  }, first, second);
+  await panel.evaluate(() => { document.getElementById('history').hidden = true; });
+  await openBoth('длинная', 'короткая');
+  await openedTitle('короткая');
+  await sleep(2500);
+  assert.equal(await panel.$eval('#title', (e) => e.value), 'короткая', 'длинная не заменила короткую');
+  assert.equal(await panel.evaluate(() => window.measured), 1, 'темп посчитан один раз');
+  const isMeasured = (id) => panel.waitForFunction(async (i) => (await (await import('/lib/store.js')).listRecordings()).find((r) => r.id === i).measured, {}, id);
+  await isMeasured(order[1]);
+
+  // Normalize, Reverse и повторное открытие темп не пересчитывают, новая обрезка пересчитывает
+  await click('#normalize');
+  await click('#normalize');
+  await click('#reverse');
+  await click('#reverse');
+  await openBoth('короткая');
+  await sleep(1000);
+  assert.equal(await panel.evaluate(() => window.measured), 1, 'лишних расчётов нет');
+  await type('#end', '0:08.000');
+  const savedName = await Promise.all([save(), openBoth('длинная')]).then(([name]) => name);
+  await openedTitle('длинная');
+  assert.match(savedName, /короткая\.wav$/, 'сохранилась та запись, на которой нажали');
+  assert.ok(Math.abs(analyse(join(out, savedName)).seconds - 8) < 0.1, 'и с её обрезкой');
+  // Расчёт прервали, открыв другую запись. При следующем открытии он повторится
+  await openBoth('короткая');
+  await openedTitle('короткая');
+  await isMeasured(order[1]);
+
+  // Второе перетаскивание отменяет первое
+  await openBoth('длинная');
+  await openedTitle('длинная');
+  const parts = await panel.evaluate(async () => {
+    window.helper.installed = true;
+    const wave = document.getElementById('grab');
+    const pull = () => wave.dispatchEvent(new DragEvent('dragstart', { dataTransfer: new DataTransfer(), bubbles: true, cancelable: true }));
+    const { said } = window.helper;
+    const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+    wave.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await pause(50);
+    pull();
+    while (!said.some((m) => m.type === 'data')) await pause(1);
+    wave.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    pull();
+    while (said.at(-1)?.type !== 'drag') await pause(20);
+    await pause(300);
+    const { wav } = await import('/editor.js');
+    const second = said.slice(said.findLastIndex((m) => m.type === 'file'));
+    const size = second.filter((m) => m.type === 'data').reduce((n, m) => n + atob(m.data).length, 0);
+    return { files: said.filter((m) => m.type === 'file').length, drags: said.filter((m) => m.type === 'drag').length, same: size === wav().blob.size };
+  });
+  assert.deepEqual(parts, { files: 2, drags: 1, same: true }, 'второе перетаскивание целое');
+
+  // Запись начали в другом окне: звук редактора замолкает, запись из памяти уходит
+  await click('#loop');
+  await panel.evaluate(() => { if (document.getElementById('play').textContent.trim() === 'Play') document.getElementById('play').click(); });
+  await say({ type: 'state', status: 'recording', title: 'Из другого окна' });
+  await panel.waitForFunction(() => document.getElementById('play').textContent.trim() === 'Play');
+  assert.equal(await panel.evaluate(async () => (await import('/editor.js')).current()), undefined);
+  await say({ type: 'state', status: 'idle' });
+  await say({ type: 'limit' });
+  await panel.waitForFunction(() => /30 минут/.test(document.getElementById('note').textContent));
+  await click('#loop');
+
+  // Частоту, которой нет в MP3, переводим в 48 кГц
+  const high = await panel.evaluate(async () => {
+    const { toMp3 } = await import('/lib/export.js');
+    const tone96 = () => Float32Array.from({ length: 96000 }, (_, i) => 0.5 * Math.sin(i / 30));
+    const blob = await toMp3([tone96(), tone96()], 96000);
+    return (await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await blob.arrayBuffer())).duration;
+  });
+  assert.ok(Math.abs(high - 1) < 0.1, `MP3 из 96 кГц: ${high}`);
+  await panel.evaluate(async (ids) => {
+    const store = await import('/lib/store.js');
+    for (const id of ids) await store.removeRecording(id);
+  }, order);
+  console.log('быстрые действия: ок');
 
   // Хранится не больше десяти записей, вместе со звуком
   const kept = await panel.evaluate(async () => {

@@ -19,6 +19,7 @@ const NEED_CLICK = `Нажми ${PRESS}: Chrome разрешает запись 
 const WAITING = `Нажми ${PRESS}, и запись начнётся`;
 const SILENCE = 'Сейчас тишина. Проверь, что на вкладке играет звук.';
 const SILENT = 'Записалась полная тишина, сохранять нечего. Возможно, сайт запрещает запись.';
+const LIMIT = 'Запись остановилась сама: предел 30 минут.';
 const SILENCE_SECONDS = 3;
 
 let state = { status: 'idle' };
@@ -74,8 +75,8 @@ function note(text = '', stay = false) {
 }
 
 function closeEditor() {
-  editor.stop();
-  editing = false;
+  editor.close();
+  editing = opening = false;
   note();
   render();
 }
@@ -161,7 +162,7 @@ events.onmessage = ({ data }) => {
   if (data.type === 'icon') {
     onIcon(data.tabId);
   } else if (data.type === 'state') {
-    if (data.status === 'recording') editing = false;
+    if (data.status === 'recording') closeEditor(); // запись могли начать и в другом окне
     if (data.status === 'stopping') note();
     if (data.status === 'idle') live.reset();
     setState(data);
@@ -173,6 +174,8 @@ events.onmessage = ({ data }) => {
     note(SILENT);
   } else if (data.type === 'error') {
     note(data.text);
+  } else if (data.type === 'limit') {
+    note(LIMIT, true);
   }
 };
 
@@ -189,17 +192,17 @@ async function openRecording(recording) {
   opening = true;
   wanted = false;
   render();
+  let opened = false;
   try {
-    await editor.load(recording);
+    opened = await editor.load(recording);
+    if (!opened) return false; // уже открывают другую, экран за ней
     editing = true;
-    return true;
   } catch (error) {
     note(`Не удалось открыть запись: ${error.message}`);
-    return false;
-  } finally {
-    opening = false;
-    render();
   }
+  opening = false;
+  render();
+  return opened;
 }
 
 async function openSaved(id) {
@@ -301,6 +304,7 @@ document.addEventListener('click', (event) => { if (!event.target.closest('#hist
 
 $('title').addEventListener('change', async () => {
   const recording = editor.current();
+  if (!recording) return;
   const title = $('title').value.trim() || recording.title;
   $('title').value = title;
   await editor.rename(title);

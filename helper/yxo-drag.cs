@@ -42,8 +42,8 @@ static class Program
         window.CreateControl();
         IntPtr handle = window.Handle; // создаёт окно, без него некуда передавать вызовы
         new Thread(Read) { IsBackground = true }.Start();
+        try { TrimLog(); } catch (Exception) { } // до ready: после него уже приходят новые строки
         Send(new { type = "ready", canUpdate = CanUpdate(), log = true });
-        try { TrimLog(); } catch (Exception) { }
         Application.Run();
     }
 
@@ -158,6 +158,8 @@ static class Program
         if (!Regex.IsMatch(version, @"^\d+(\.\d+){1,3}$")) throw new Exception("Неверный номер версии");
         string folder = File.ReadAllText(FolderFile).Trim();
         string manifest = Path.Combine(folder, "extension", "manifest.json");
+        // Файлы уже заменены, а перезапустить расширение не успели: закрыли панель
+        if (File.Exists(manifest) && VersionIn(manifest) == version) return;
         // Папку могли перенести или распаковать новую рядом. Чужое не трогаем
         if (!File.Exists(manifest) || VersionIn(manifest) != current)
             throw new Exception("Не нашёл папку YXO. Запусти в ней install.cmd и попробуй снова");

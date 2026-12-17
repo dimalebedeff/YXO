@@ -59,8 +59,10 @@ async function update() {
   showState('Скачиваю…');
   try {
     await helper.update(latest, current);
-    showState('Готово. Сейчас панель закроется, открой её снова');
-    setTimeout(() => chrome.runtime.reload(), 2000);
+    // Пока качалось, могли начать запись. Перезапуск её оборвёт, поэтому ждём
+    showState(busy() ? 'Готово. Включится после записи' : 'Готово. Сейчас панель закроется, открой её снова');
+    const restart = () => (busy() ? setTimeout(restart, 2000) : chrome.runtime.reload());
+    setTimeout(restart, 2000);
   } catch (error) {
     log('обновление не удалось', error);
     showState(error.message);

@@ -17,6 +17,8 @@ let factor = 1; // во сколько раз темп поправили кли
 let changed = () => {};
 let waiting = []; // кто ждёт конца расчёта
 let busy = false;
+let computing = false;
+let next = null; // расчёт, который ждёт своей очереди: нужен только самый свежий
 
 function show(nextBpm, nextKey) {
   bpm = nextBpm;
@@ -33,14 +35,28 @@ function finish() {
   waiting = [];
 }
 
+function compute() {
+  if (computing || !next) return;
+  computing = true;
+  const { id, mono, rate } = next();
+  next = null;
+  worker.postMessage({ id, mono, rate }, [mono.buffer]);
+}
+
 worker.onmessage = ({ data }) => {
+  computing = false;
+  compute();
   if (data.id !== last) return;
   const corrected = data.bpm * factor;
   show(corrected >= SLOWEST && corrected <= FASTEST ? corrected : data.bpm, data.key);
-  changed({ bpm, key, factor });
+  changed({ bpm, key, factor, measured: true });
   finish();
 };
-worker.onerror = finish;
+worker.onerror = () => {
+  computing = false;
+  if (next) compute();
+  else finish();
+};
 
 /** Ждёт, пока досчитается последнее изменение. */
 export const settled = () => (busy ? new Promise((resolve) => { waiting.push(resolve); }) : Promise.resolve());
@@ -48,6 +64,7 @@ export const settled = () => (busy ? new Promise((resolve) => { waiting.push(res
 /** Показывает то, что уже известно о записи. onChange получает { bpm, key, factor }, когда они меняются. */
 export function open(recording, onChange) {
   clearTimeout(timer);
+  next = null;
   last++;
   factor = recording.factor ?? 1;
   changed = onChange;
@@ -59,12 +76,16 @@ export function analyse([left, right], rate, start, end) {
   clearTimeout(timer);
   const id = ++last;
   busy = true;
+  next = null;
   timer = setTimeout(() => {
-    const length = Math.min(left.length, Math.max(SHORTEST * rate, Math.min(LONGEST * rate, end - start)));
-    const from = Math.round(Math.max(0, Math.min(left.length - length, (start + end - length) / 2)));
-    const mono = new Float32Array(Math.floor(length));
-    for (let i = 0; i < mono.length; i++) mono[i] = (left[from + i] + right[from + i]) / 2;
-    worker.postMessage({ id, mono, rate }, [mono.buffer]);
+    next = () => {
+      const length = Math.min(left.length, Math.max(SHORTEST * rate, Math.min(LONGEST * rate, end - start)));
+      const from = Math.round(Math.max(0, Math.min(left.length - length, (start + end - length) / 2)));
+      const mono = new Float32Array(Math.floor(length));
+      for (let i = 0; i < mono.length; i++) mono[i] = (left[from + i] + right[from + i]) / 2;
+      return { id, mono, rate };
+    };
+    compute();
   }, DELAY);
 }
 

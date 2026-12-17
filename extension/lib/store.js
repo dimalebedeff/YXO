@@ -2,7 +2,8 @@
 // не больше последней секунды с небольшим.
 //
 // recordings: { id, title, url, createdAt, sampleRate, seconds, done, pinned,
-//               start, end (обрезка в сэмплах), reverse, bpm, key, factor }
+//               start, end (обрезка в сэмплах), reverse, bpm, key, factor,
+//               measured (bpm и key посчитаны для этой обрезки) }
 // chunks, ключ [id записи, номер]: { pcm: Float32Array (левый и правый чередуются), spectrum: Float32Array }
 import { createAnalyser } from './spectrum.js';
 

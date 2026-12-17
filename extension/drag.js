@@ -66,13 +66,19 @@ export async function update(version, current) {
   }
 }
 
-/** Передаёт файл (Promise) помощнику, пока кнопка мыши зажата. Дальше его тянет он. */
+let turn = 0;
+
+/** Передаёт файл (Promise) помощнику, пока кнопка мыши зажата. Дальше его тянет он. Новое перетаскивание отменяет прошлое. */
 export async function start(file) {
+  const mine = ++turn;
   const to = port;
   const { blob, name } = await file;
+  if (mine !== turn) return;
   to.postMessage({ type: 'file', name });
   for (let at = 0; at < blob.size; at += PART) {
-    to.postMessage({ type: 'data', data: await base64(blob.slice(at, at + PART)) });
+    const data = await base64(blob.slice(at, at + PART));
+    if (mine !== turn) return;
+    to.postMessage({ type: 'data', data });
   }
   to.postMessage({ type: 'drag' });
 }
